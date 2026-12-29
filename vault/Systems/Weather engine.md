@@ -50,6 +50,39 @@ the climate through a 96-day year. Different places have different weather at th
 - `/tc season set` takes a day or a season name (its middle, `Season.middle`, G2.1.23).
 - Not done: season phase that varies over distance. What rain and thunder do in the game: [[Weather and the game]] (G2.2.5).
 
+### Where the rain falls over a year (G2.1.30)
+Over years the rain should follow the climate map, while the weather changes from day to day. Before 2026-12-29 it fell on the same cells year after year. Measured with the tool below:
+
+| 2 years, seeds 42 / 777 / 8675309 | Background, before | after | Active grid, before | after |
+|---|---|---|---|---|
+| Rain that falls in the wrong cell for the climate | 54 / 53 / 44% | 31 / 32 / 33% | 57 / 52 / 27% | 22 / 29 / 39% |
+| Cells with under a third of their share | 47 / 51 / 39% | 21 / 20 / 26% | 55 / 56 / 7% | 2 / 2 / 30% |
+| Share of the rain in the wettest tenth of cells (climate: 20%) | 52 / 55 / 46% | 35 / 36 / 34% | 70 / 63 / 23% | 30 / 33 / 33% |
+| Longest wet spell of any cell, hours | 853 / 4608 / 4608 | 110 / 400 / 142 | 2363 / 3334 / 979 | 153 / 102 / 97 |
+| Longest dry spell, half of the cells, days | 41 / 30 / 16 | 12 / 7 / 8 | 41 / 30 / 10 | 7 / 8 / 13 |
+| Time with rain | 10 / 18 / 21% | 13 / 20 / 18% | 9 / 10 / 29% | 17 / 16 / 14% |
+| Mean precipitation | 0.062 / 0.080 / 0.146 | 0.074 / 0.104 / 0.124 | 0.050 / 0.052 / 0.211 | 0.099 / 0.100 / 0.082 |
+
+Averaged over all six, mean precipitation went from 0.100 to 0.097 and time with rain from 16.1 to 16.2%; by climate rain 0 / 0.2 / 0.4 / 0.6 / 0.8 and up from 12 / 10 / 19 / 34 / 50% to 11 / 12 / 20 / 28 / 38%
+(the wet end lost its cells that never dried). Hail 2.2 -> 1.9% and thunder 2.6 -> 2.3% of wet time; mean temperature and wind within 0.8 °C and 0.1 m/s. The active grid of 8675309 got worse: it lay on the old track of the lows, which rained on it everywhere.
+Forecast (`ForecastSkill`, made-up places): hits 0.88 / 0.84 / 0.86 -> 0.96 / 0.86 / 0.83 for one, two and three days ahead. A step with 3 lows 1.02 -> 1.03 ms, with 10 lows 1.39 -> 1.59 ms (one run each, other jobs running).
+**Rain on more days:** in those same made-up places some rain fell on 43% of days before and on 73% after (inland 47 -> 91%), as showers are shorter (about 9 -> 6 h) and come everywhere. If that feels too wet in the game: larger
+`TROUGH_SIZE` or higher `TROUGH_FROM` gives fewer, longer spells.
+Single places now get another total than before, which is the point of the change.
+
+- **Causes.** (1) Every new low started at the cell with the strongest contrast, nearly always the same few, and none ever came in from outside, so the upwind part of the
+  32 km saw no low in five years (seed 42: the whole northern sea stayed dry). (2) The steady wind climbs the same slopes and meets in the same basins all year. That rain is in the climate
+  map already (moister air there), and the simulation lifted the air for it a second time: some cells were wet for the whole two years. The pattern belongs to the land: other random lows gave the
+  same one (r 0.98), so did a grid moved by 5 km (0.97).
+- **Lows** now form anywhere (likelier at contrasts, under the jet, over warm sea), and two in three come in over the upwind edge at any age (`lowFromOutside`). They steer by the upper wind of the whole
+  background grid and live on up to 9 cells outside it (`LOW_MARGIN`).
+- **The usual wind** (`refreshUsual`): the wind each place has in the season without weather. Slopes and converging air lift only by what blows beyond it.
+- **Troughs** (`refreshTroughs`): areas of a few km with unsettled air (lift and cold air aloft) that wander at ~14 km a day and bring showers between the lows. From seed, place and day alone, so nothing is
+  saved and all grids and forecasts agree. Outside lows and troughs the air is settled (`SETTLED` 0.05): slopes, converging wind and hot afternoons hardly make rain there.
+- **Tool:** `YearRain` (test source): `gradlew runBiomeAudit -PauditMain=com.earthterrain.weather.core.YearRain --args="2 <name> 42,0,0 777,0,0"`, ~2.5 minutes a place for two years; report, table per cell and maps
+  in `build/year-rain/<name>`. Delete `build/year-rain/climate-*.bin` after a change of the terrain.
+- **Still off:** hot land gets about twice its share and cold sea about half, because warm air holds more water; very dry land (climate under 0.2) about twice; high cold ranges about 1.5 times.
+
 ### Several players (G2.1.29)
 **State 2026-12-19:** the game runs `WeatherGrids` (unit tests and headless only, not yet seen with two players:
 G2.1.29.4). `WeatherWorld` stays as the headless tools' and tests' single pair.
@@ -113,11 +146,11 @@ G2.1.29.4). `WeatherWorld` stays as the headless tools' and tests' single pair.
 - Headless: `runWeatherTool` ([[Debug commands and tools]]). It prints per day: rain share and how much of it also rained the day before (stuck rain), strongest wind, dawn RH, centre cell vs its climate; `--jump <days>` tests a time jump.
 - Temperature is advected as the **weather anomaly** (t minus climate minus the cell's own day/night swing). Advecting absolute t counted the climate's mean transport twice (a 31 °C tropical coast fell to 16 °C) and smeared midday land heat over the sea. The background coupling uses the same anomaly.
 - Lows have a life cycle (deepen ~1 day, then fill), move at 12-25 blocks/s, and lift air only near their core (0.6 x radius); wide tails of several lows once lifted whole regions for days.
-- **Lows steer by the upper wind averaged over their radius, with momentum** (heading turns toward it over ~6 h). Steering by the wind of the low's own cell made it follow its own inflow: it rocked on a 1,024-block cell corner for days (seed 8675309: a low at 8180,-7160 for over a day) and the active grid stayed dry while the background rained in fixed cells. Lows within 0.4 radius of each other merge (they used to travel stacked). Checker diagnostic: print each low's position every 3 in-game hours; a low that keeps the same x,z to within ~50 blocks is trapped.
-- **Moisture travels as its ratio to the climate's** (like temperature's anomaly), since 2026-12-11 (G2.1.24). As plain g/kg, cold highland air dried the land below it to ~0.3-0.8 x its normal humidity: in four places of seeds 42 and 12345 most seasons rained 0-1% of the time and some had no clouds at all, in normal play just as after `/tc weather forward`. Föhn also dried without a floor (now `FOEHN_DRY` 0.85 x normal), cold clouds never reached the rain threshold (now lower in cold air), and slope and convergence lift work at 40% far from lows (`SETTLED`), so wet slopes don't rain without end. Now 0-17% (one stormy warm coast 27%) of cells rain at a moment, more where the climate is wetter.
+- **Lows steer by the upper wind, with momentum** (averaged over the whole background grid since G2.1.30, over their radius before; heading turns toward it over ~6 h). Steering by the wind of the low's own cell made it follow its own inflow: it rocked on a 1,024-block cell corner for days (seed 8675309: a low at 8180,-7160 for over a day) and the active grid stayed dry while the background rained in fixed cells. Lows within 0.4 radius of each other merge (they used to travel stacked). Checker diagnostic: print each low's position every 3 in-game hours; a low that keeps the same x,z to within ~50 blocks is trapped.
+- **Moisture travels as its ratio to the climate's** (like temperature's anomaly), since 2026-12-11 (G2.1.24). As plain g/kg, cold highland air dried the land below it to ~0.3-0.8 x its normal humidity: in four places of seeds 42 and 12345 most seasons rained 0-1% of the time and some had no clouds at all, in normal play just as after `/tc weather forward`. Föhn also dried without a floor (now `FOEHN_DRY` 0.85 x normal), cold clouds never reached the rain threshold (now lower in cold air), and slope and convergence lift worked at 40% far from lows (`SETTLED`; 5% since G2.1.30, with troughs), so wet slopes don't rain without end. Now 0-17% (one stormy warm coast 27%) of cells rain at a moment, more where the climate is wetter.
 - `runWeatherTool --jumps <days> [--at "x,z;x,z"] [--only 30] [--runs n]` prints that: rain, cloud, humidity compared to the climate, rain per climate band and the share of stuck cells, for 2 s steps, 30 s steps and 6 h / 24 h jumps. Run it after touching moisture, lift or rain.
 - A time jump is stepped in 1-minute pieces, background and active grid in turn. Before, the active grid spent the whole jump under the lows of its last moment.
-- **High cold ranges** (G2.1.28, 2026-12-12): frozen ground gave no evaporation and the climate humidity there (set at the mean temperature) was ~25% of what the air holds, so seed 12345 near -14000,5000 snowed under 1% of the time. Above `HIGH_FROM` (150 blocks, full from 300) frozen air is kept near `HIGH_COLD_RH` (0.8) and its clouds snow out more readily. Now 7-17% there (headless, two seasons); lowland snow unchanged. Very sensitive: 0.85 gave 58%.
+- **High cold ranges** (G2.1.28, 2026-12-12): frozen ground gave no evaporation and the climate humidity there (set at the mean temperature) was ~25% of what the air holds, so seed 12345 near -14000,5000 snowed under 1% of the time. Above `HIGH_FROM` (150 blocks, full from 300) frozen air is kept near `HIGH_COLD_RH` (0.8; 0.74 since G2.1.30, as more lows pass) and its clouds snow out more readily. Now 7-17% there (headless, two seasons); lowland snow unchanged. Very sensitive: 0.85 gave 58%.
 - **Tropical lows have towers** (G2.1.27): no fronts, so near the core (0.7 radius) they add up to 7 instability (`TROPICAL_INSTAB`), which is left out of the hail test.
 - **`/tc weather storm`** (G2.1.26): placed straight upwind, the low's inflow (its wind is the pressure slope turned 45°) blew against the wind it travels with: calm as it came, ~12 m/s only after it had passed, minutes late. It now starts 0.7 radius back and passes 0.45 radius beside the player on the side where its wind adds to its motion (`STORM_PASS`, `STORM_BEHIND`), and surface wind follows the pressure in 40 s (`WIND_LAG`, was 120 s). Headless (seed 12345, three places): 15-19 m/s from 1.5-4 min for 2-5 min, towers ~2.7 km. `runWeatherTool --storm <minutes> --x --z` traces it; add `--calm 1` to trace a place without a storm.
 - Orographic and convergence lift are capped (5 and 4 °C); convection follows daytime heating over land and stays weak over water. Without this, windward slopes and warm lakes rained without end.
@@ -128,6 +161,7 @@ G2.1.29.4). `WeatherWorld` stays as the headless tools' and tests' single pair.
 - Checked in game 2026-12-10 (seed 42): save-all writes weather.dat (~110 kB); a restart with -Keep logs "weather restored" with the same season day, front and pressure; junk in the file gives one warning and a fresh start; stop takes ~3 s. A test-slot server restart makes the `testgame` srv bridge reject its token: read the weather through the viewer with `send_chat` "/tc weather" and `get_recent_chat`.
 
 ## History
+- 2026-12-29 rain moves about over the years: lows from outside, usual wind, troughs, tool `YearRain` (claude/moving-rain, G2.1.30)
 - 2026-12-29 fronts cost a fifth (G2.1.18): a step's processor time, both grids (test class `StepCost`), was 1.6-2.1 ms with 3 lows, 2.2-2.8 with 6 and 2.8-3.9 with 10, over half of it
   in `computeFronts`; now 1.1, 1.3-1.5 and 1.6-1.9. So the checker's 2.5-3.5 ms and the builder's 1.41 ms were both right: it depends on how many lows are about. Same fronts to within 1e-9 (`FrontsTest`)
 - 2026-12-23 season offset in its own file, fixed wind, weather without a player (feat/weather-leftovers, G2.2.4, G2.6.5)

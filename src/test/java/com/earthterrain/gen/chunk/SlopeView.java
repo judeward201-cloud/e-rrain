@@ -21,6 +21,7 @@ import javax.imageio.ImageIO;
  * east, south, west; -1: up the slope) draws squares side by side and prints per square: slope columns, level treads, ledge risers, steep
  * faces, bare rock. --args="3d seed out.png x,z,rot,size ..." draws the blocks themselves in three dimensions with sunlight
  * and shadows, overhangs and sea caves too: each square without (top) and with them (bottom); x,z is its middle, rot where it is seen from; after size the angle from above and the height looked at may follow.
+ * With -Ddry=true the water is left out, to see the sea floor.
  * "falls" instead of "3d" draws each square without and with the worn rock round its waterfall ({@link FallRocks}), falling water too; rot is then
  * counted from looking straight at the fall.
  * "caves" is the same view with the falling water (top) and without it (bottom), to see the hollow behind it ({@link FallCaves}).
@@ -66,6 +67,7 @@ public final class SlopeView {
             for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) {
                 ColumnSampler.Column c = col[z * n + x] = new ColumnSampler.Column();
                 if (flat) { c.surfaceY = 100; c.biome = level.biome; } else cs.sample(x0 + x, z0 + z, c);
+                if (Boolean.getBoolean("dry")) c.waterTop = Integer.MIN_VALUE;
                 if (caves && on == 1) c.fallTop = Integer.MIN_VALUE;
                 shared.begin(x0 + x, z0 + z, c);
                 face[z * n + x] = new int[60];

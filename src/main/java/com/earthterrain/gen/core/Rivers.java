@@ -13,6 +13,12 @@ public final class Rivers {
     public static volatile double MAX_SLOPE = 0.8;
     /** Deepest the bed is cut below the ground to keep a steep river under {@link #MAX_SLOPE}. */
     public static volatile double MAX_CUT = 8;
+    /**
+     * Where a stream's ground falls so fast that {@link #MAX_CUT} isn't enough, the whole rest of the drop came in one piece, as steps
+     * of 3 blocks (seed 8675309 (3179,7345), G1.9.40). There the bed is cut deeper, up to {@link #DEEP_CUT}, until the water falls by
+     * this much per block: steps of at most 2.
+     */
+    public static volatile double STEEPEST = 1.6, DEEP_CUT = 24;
 
     public interface Ground {
         double at(double x, double z);
@@ -204,6 +210,11 @@ public final class Rivers {
 
     /** As above; {@code lip} (or null): the water level at the top of a vertical fall at a point, NaN where there is none. The result there is the level below the fall. */
     static double[] solve(int[] next, double[] cap, double[] len, int pieces, double maxSlope, double maxCut, boolean[] keep, double[] lip) {
+        return solve(next, cap, len, pieces, maxSlope, maxCut, keep, lip, Double.POSITIVE_INFINITY, maxCut);
+    }
+
+    /** As above; where {@code maxCut} leaves the water steeper than {@code steepest} per block it is cut deeper, by at most {@code deepCut}, down to that slope. */
+    static double[] solve(int[] next, double[] cap, double[] len, int pieces, double maxSlope, double maxCut, boolean[] keep, double[] lip, double steepest, double deepCut) {
         int edges = next.length, kp = pieces + 1;
         double[] lv = new double[edges * kp];
         int[] indeg = new int[edges];
@@ -252,7 +263,8 @@ public final class Rivers {
                 if (keep != null && keep[b + k]) continue;
                 // Never raised, never below what the next point allows, and cut at most maxCut below the cap.
                 double end = lip == null || Double.isNaN(lip[b + k + 1]) ? lv[b + k + 1] : Math.max(lv[b + k + 1], Math.min(l, lip[b + k + 1]));
-                lv[b + k] = Math.max(Math.min(l, end + maxSlope * len[e * pieces + k]), Math.min(l, cap[b + k] - maxCut));
+                double run = len[e * pieces + k], deepest = Math.min(cap[b + k] - maxCut, Math.max(cap[b + k] - deepCut, end + steepest * run));
+                lv[b + k] = Math.max(Math.min(l, end + maxSlope * run), Math.min(l, deepest));
             }
         }
         // A node's level is the lowest level any edge arrives with (the forward pass already made it so); make every

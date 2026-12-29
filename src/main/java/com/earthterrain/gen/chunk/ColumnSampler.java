@@ -530,6 +530,9 @@ public final class ColumnSampler {
     /** River and lake water has the river biome, whatever the map's 32-block cell says (G1.4.15). Tools switch this off to compare. */
     static volatile boolean RIVER_WATER = true;
 
+    /** For tests: the rim outside a lake follows the bank down to a lower river (G1.9.31). */
+    boolean rimBank = true;
+
     /** River water over what the map has as land is no sea, though its cell may be (G1.4.17). Tools switch this off to compare. */
     static volatile boolean MOUTH_WATER = true;
 
@@ -1203,6 +1206,9 @@ public final class ColumnSampler {
         }
     }
 
+    /** What {@link com.earthterrain.gen.underground.WaterGuard} last found with this sampler, so it needn't look at the same columns again (G5.2.12). */
+    public Object guardLooked;
+
     /** Whether an overhang (G1.9.8) or the worn face of a waterfall ({@link FallRocks}) stands over or has its root in this column: what is dug here could leave it hanging. */
     public boolean holdsLip(int x, int z) {
         if (FallRocks.ENABLED) for (Falls.Fall f : falls) {
@@ -1830,7 +1836,7 @@ public final class ColumnSampler {
         double lakeNear = !Float.isNaN(lakeS) ? Math.floor(lakeS) : rimFloor > lastRimTop - OUTLET_REACH ? lastRimTop + 1 : Double.NaN;
         // Near a lower river the rim is the same bank the lake stops at inside its drawn area (see bandFloor): left at the
         // lake's level it stood as a dry wall of 8-11 blocks along the area's edge (seed 42 (-276,4437), G1.9.31).
-        if (rimFloor > Double.NEGATIVE_INFINITY) rimFloor = Math.min(rimFloor, lakeBank(lastRimTop + 1, px, pz, lowNoise, fineNoise));
+        if (rimBank && rimFloor > Double.NEGATIVE_INFINITY) rimFloor = Math.min(rimFloor, lakeBank(lastRimTop + 1, px, pz, lowNoise, fineNoise));
         h = Math.max(h, rimFloor);
         // A river channel whose water stands higher than a small lake it crosses covers the lake (a deep pool in the
         // river) instead of the lake being a low hole in the river.

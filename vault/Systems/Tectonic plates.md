@@ -90,6 +90,15 @@ Finished region maps, 49 km square, seeds -6733676438108740264 / 42 / 777 / 8675
   up to 150 deep lies at the shore (seed -6733676438108740264 (2216,-1040); 16 -> 22 such small spots on that map, 13 -> 17 on 8675309; `RangeShoreScan` counts them as "sunk").
 - `-Dshore=old` in the scan tools gives the old shape on the same code; `RangeShoreScan ground <seed>` measures before erosion in half a minute.
 
+**Sharing the ring between points: built, left out (G5.2.13, 2026-12-29).** Branch `claude/shore-ring` (950fbe28, class `SeaRing`): the lowest value on the ring is worked out on a lattice of 64 blocks fixed in the world
+and read between its points, so the eight rings that meet at a point share its value. It works as wanted: the same from any region, in any order and for single points (tests), against batch 51 on seeds 42 / 777 / 8675309:
+- Time (`RegionSpeed time`, processor time, three rounds in turns): median 745 -> 685, 1039 -> 1008, 648 -> 620 ms a region (-8 / -3 / -4%; an earlier version of it -6 / -11 / -3%). Memory 1-5% more.
+- Heights over 9 regions a seed: before erosion 0.32 / 0.15 / 0.37 apart on average, at most 62 / 112 / 85, 10+ on 0.7 / 0.4 / 0.9% of the cells; finished 0.39 / 0.31 / 0.73, at most 104 / 248 / 282.
+- Coast walls stay (120+ within 100 blocks 8.3 / 6.1 / 6.3% -> 8.2 / 6.1 / 6.3%; 500+ within 640, only measured for the earlier version, 6.8 / 5.9 / 5.4 -> 6.7 / 5.7 / 5.2%). River steps too: `riverscan.py` 3+ 0 -> 0, 2+ 547 -> 571, walls 1092 -> 1036.
+- **Why not:** where a rule has a limit, a little less height tips it. Fjord segments on five seeds 463 -> 450, of them seed 777 70 -> 58: a whole fjord near (60500,-63000) goes. The plan river at 777 (17658,51983) then ends 17 above
+  the sea in a fjord (`RiverLevelsTest`), and the stream at seed 42 (1431,-32330) gets 3 steps of 3 again (`SteepStreamTest`). Both tests guard bugs that were reported, and would have to be loosened for 5% of the time.
+- To take it up again: fix those two in the river code first; the branch already has the new spots for the cave and arch tests. `RegionSpeed heights` (there too) measures height differences between two builds.
+
 ## Before that: measured, nothing changed (G1.9.26, 2026-12-23)
 The range east of the steppe on seed -6733676438108740264 rises from the bay's east shore at 4192,-992 to a 780 high summit near 4770,-1500.
 From the water it rises about 1 up per 1 along, evenly, over 640 blocks; its own landward sides fall at 0.9 to 1.0 onto the 300 high
@@ -114,6 +123,7 @@ Finished region maps, 49 km square, seeds -6733676438108740264 / 42 / 777 / 8675
   17-102). That is like fjord walls (about 1:1), steeper than Big Sur (about 0.3) or the Andes (real figures from memory, not looked up).
 
 ## History
+- 2026-12-29 G5.2.13: a sea distance shared between points measured and left out (section above, branch `claude/shore-ring`)
 - 2026-12-29 Terrain batch 51: `seaDistance` leaves a ring point as soon as its noise can no longer matter (`Simplex.fbmBelow`; same maps bit for bit, `SeaDistanceTest`). It still costs about 8% of a region.
 - 2026-12-29 G1.9.37: gentler foothills where ranges meet the sea (`Terrain.shoreRise`; needs the batch's generator bump)
 - 2026-12-23 G1.9.26: ranges at the sea measured, no change (section above, tool `RangeShoreScan`)

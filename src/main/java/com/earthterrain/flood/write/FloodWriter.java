@@ -50,7 +50,8 @@ public final class FloodWriter {
     }
 
     private final FloodCells cells;
-    private final FloodWater water;
+    /** Null: no flood, only leftovers to take away. */
+    private FloodWater water;
     /** In the order they are looked at: the first is taken off and put at the end. */
     private final Map<Long, Chunk> chunks = new LinkedHashMap<>();
     private int column;
@@ -62,6 +63,16 @@ public final class FloodWriter {
     public FloodWriter(FloodCells cells, FloodWater water) {
         this.cells = cells;
         this.water = water;
+    }
+
+    /** Other water from now on; null when there is none any more: chunks are then forgotten once they are dry. */
+    public void show(FloodWater water) {
+        this.water = water;
+    }
+
+    /** Whether there is nothing to do: no flood and no chunk with flood water in it. */
+    public boolean idle() {
+        return water == null && chunks.isEmpty();
     }
 
     /** A chunk may be written from now on. */
@@ -92,6 +103,10 @@ public final class FloodWriter {
         int skipped = 0;
         while (left > 0 && looks-- > 0 && skipped < chunks.size()) {
             Chunk c = chunks.values().iterator().next();
+            if (water == null && c.held == 0) {
+                unload(c.x, c.z);
+                continue;
+            }
             if (!cells.ready(c.x, c.z) || c.held == 0 && !water.reaches(c.x, c.z)) {
                 skipped++;
                 next(c);
@@ -113,7 +128,7 @@ public final class FloodWriter {
     /** One column. False if the budget ran out before it was done. */
     private boolean settle(Chunk c, int column) {
         int x = c.x << 4 | column & 15, z = c.z << 4 | column >> 4;
-        double depth = water.depth(x, z);
+        double depth = water == null ? 0 : water.depth(x, z);
         boolean wet = depth > FILM; // not for NaN either
         if (!wet && c.hi[column] < c.lo[column]) return true;
         double ground = wet ? water.ground(x, z) : 0;

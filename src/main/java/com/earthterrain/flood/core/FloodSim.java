@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Flood water flowing over given ground: depth and speed on a grid of square cells, in tiles that are made when water reaches them, sleep
@@ -30,24 +31,46 @@ public final class FloodSim {
     private static final ThreadLocal<FloodStep> WORK = ThreadLocal.withInitial(FloodStep::new);
 
     private final FloodGround ground;
-    private final float cell, manning;
+    final float cell;
+    private final float manning;
     private final int maxTiles;
-    private final Map<Long, FloodTile> tiles = new HashMap<>();
+    /** In order of their place, so that who gets the last free tile never depends on the past. */
+    final Map<Long, FloodTile> tiles = new TreeMap<>();
     private final float[] heights = new float[FloodTile.CELLS];
-    private boolean parallel, full;
-    private float lastDt;
-    private long added, removed;
+    private boolean parallel, full, riversLeave;
+    private int maxMoving = Integer.MAX_VALUE, moving;
+    float lastDt;
+    long added, removed;
+    /** Counts every change of a tile. */
+    long clock;
 
     /**
      * @param cell     blocks along a cell's side
      * @param manning  roughness of the ground (Manning's n: 0.03 a clean river, 0.05 grass, 0.1 woods)
-     * @param maxTiles most tiles at a time; past that the edge of what is there is a wall ({@link #full})
+     * @param maxTiles most tiles at a time, see {@link #setMovingLimit}
      */
     public FloodSim(FloodGround ground, double cell, double manning, int maxTiles) {
         this.ground = ground;
         this.cell = (float) cell;
         this.manning = (float) manning;
         this.maxTiles = maxTiles;
+    }
+
+    /**
+     * Most tiles that may move at a time (they cost the time). At this limit, or at the one for all tiles, the flow makes and wakes no
+     * tile: water that reaches land without a tile runs off and is gone (counted in {@link #removed}), a sleeping tile stays a wall
+     * until there is room, and {@link #full} is true.
+     */
+    public void setMovingLimit(int most) {
+        maxMoving = most;
+    }
+
+    /**
+     * Rivers carry the flood away where they leave the tiles there are, instead of leading it on into new ones. For a flood nothing feeds any more:
+     * what is left of it goes down the river out of sight. Counted in {@link #removed}.
+     */
+    public void setRiversLeave(boolean on) {
+        riversLeave = on;
     }
 
     /** Works out the tiles on several threads (the common pool); the result stays the same. */
@@ -58,7 +81,7 @@ public final class FloodSim {
     /** The largest step (seconds) at which no wave is slowed yet, for the water there is now; infinite when all sleeps. */
     public double safeStep() {
         double most = 0;
-        for (FloodTile t : tiles.values()) if (t.awake()) most = Math.max(most, t.fastest + Math.sqrt(2.5 * 9.81 * t.deepest * UNIT));
+        for (FloodTile t : tiles.values()) if (t.awake()) most = Math.max(most, t.need);
         return cell / most;
     }
 
@@ -85,6 +108,8 @@ public final class FloodSim {
         if (!(dt > 0)) throw new IllegalArgumentException("step of " + dt + " s");
         List<FloodTile> run = new ArrayList<>();
         for (FloodTile t : tiles.values()) if (t.awake()) run.add(t);
+        moving = run.size();
+        full = false;
         for (FloodTile t : run) openEdges(t);
         run.clear();
         for (FloodTile t : tiles.values()) if (t.awake()) run.add(t);
@@ -93,11 +118,12 @@ public final class FloodSim {
         lastDt = d;
         for (FloodTile t : run) {
             t.swap();
+            t.changed = ++clock;
             keepLevels(t);
             t.quiet = t.moved ? 0 : t.quiet + 1;
         }
         for (FloodTile t : run) if (t.quiet >= REST_STEPS) t.sleep();
-        for (FloodTile t : run) if (!t.awake() && !t.wet && t.held == null && !nextToAwake(t)) tiles.remove(key(t.tx, t.tz));
+        for (FloodTile t : run) if (t.idle() && !nextToAwake(t)) tiles.remove(key(t.tx, t.tz));
     }
 
     /** Makes or wakes the neighbours the water at the tile's edges is about to run into. */
@@ -110,12 +136,26 @@ public final class FloodSim {
                 int k = dx != 0 ? n * TILE + (dx < 0 ? 0 : TILE - 1) : (dz < 0 ? 0 : TILE - 1) * TILE + n;
                 if (o == null) {
                     if (t.water[k] <= FILM) continue;
+                    if (riversLeave && t.river != null && t.river[k] > 0) {
+                        if (t.held == null || t.held[k] == FloodTile.FREE) setWater(t, k, 0);
+                        continue;
+                    }
+                    if (moving >= maxMoving || tiles.size() >= maxTiles) {
+                        full = true;
+                        if (t.held == null || t.held[k] == FloodTile.FREE) setWater(t, k, 0);
+                        continue;
+                    }
                     o = make(t.tx + dx, t.tz + dz);
                     if (o == null) break;
                 }
                 int q = k - dx * (TILE - 1) - dz * (TILE - 1) * TILE;
                 int sill = Math.max(t.ground[k], o.ground[q]), a = t.ground[k] + t.water[k], b = o.ground[q] + o.water[q];
                 if (Math.max(a, b) - sill > FILM && Math.abs(Math.max(a, sill) - Math.max(b, sill)) > WAKE) {
+                    if (moving >= maxMoving) {
+                        full = true;
+                        break;
+                    }
+                    moving++;
                     o.wake();
                     break;
                 }
@@ -148,11 +188,12 @@ public final class FloodSim {
         int d = to - t.water[k];
         if (d > 0) added += d; else removed -= d;
         t.water[k] = to;
+        t.changed = ++clock;
         if (to > 0) t.wet = true;
-        t.deepest = Math.max(t.deepest, to);
+        t.need = Math.max(t.need, FloodTile.wave(to));
     }
 
-    private static long key(int tx, int tz) {
+    static long key(int tx, int tz) {
         return (long) tx << 32 | tz & 0xffffffffL;
     }
 
@@ -172,15 +213,30 @@ public final class FloodSim {
     private FloodTile make(int tx, int tz) {
         FloodTile t = tiles.get(key(tx, tz));
         if (t != null) return t;
-        full = tiles.size() >= maxTiles;
-        if (full || !ground.fill(tx, tz, heights)) return null;
+        if (tiles.size() >= maxTiles) {
+            full = true;
+            return null;
+        }
+        if (!ground.fill(tx, tz, heights)) return null;
         t = new FloodTile(tx, tz);
         for (int k = 0; k < FloodTile.CELLS; k++) t.ground[k] = units(checked(heights[k]));
+        float[] levels = ground.held(tx, tz);
+        if (levels != null) {
+            t.heldByGround = true;
+            for (int k = 0; k < FloodTile.CELLS; k++) if (!Float.isNaN(levels[k])) t.hold(k, units(checked(levels[k])));
+            keepLevels(t);
+        }
+        float[] river = ground.river(tx, tz);
+        if (river != null) {
+            t.river = new int[FloodTile.CELLS];
+            for (int k = 0; k < FloodTile.CELLS; k++) t.river[k] = units(Math.max(0, checked(river[k])));
+        }
+        t.changed = ++clock;
         tiles.put(key(tx, tz), t);
         return t;
     }
 
-    private static double checked(double height) {
+    static double checked(double height) {
         if (!(height >= -2047 && height <= 2047)) throw new IllegalArgumentException("height " + height);
         return height;
     }
@@ -215,6 +271,7 @@ public final class FloodSim {
         int k = inTile(x, z), to = units(checked(level));
         if (t.held != null && t.held[k] == to) return true;
         t.hold(k, to);
+        t.heldByGround = false;
         setWater(t, k, Math.max(0, to - t.ground[k]));
         t.wake();
         return true;
@@ -226,7 +283,9 @@ public final class FloodSim {
         if (t == null) return;
         int k = inTile(x, z), to = units(checked(height));
         if (t.ground[k] == to) return;
+        t.ground = t.ground.clone();
         t.ground[k] = to;
+        t.changed = ++clock;
         t.wake(); // the next step wakes the tiles beside it if their water now stands higher or lower
     }
 
@@ -244,7 +303,7 @@ public final class FloodSim {
                 wet |= w != 0;
             }
             t.wet = wet;
-            if (!wet && !t.awake() && t.held == null) it.remove();
+            if (t.idle()) it.remove();
         }
     }
 
@@ -315,8 +374,23 @@ public final class FloodSim {
         return n;
     }
 
-    /** Whether the last tile asked for did not fit any more. */
+    /** What the water looks like now, for other threads. Tiles that did not change since the shot before are shared with it. */
+    public FloodShot shot(FloodShot before) {
+        Map<Long, FloodShot.Tile> now = new HashMap<>(tiles.size() * 2);
+        for (var e : tiles.entrySet()) {
+            FloodTile t = e.getValue();
+            FloodShot.Tile old = before == null ? null : before.tiles.get(e.getKey());
+            now.put(e.getKey(), old != null && old.changed() == t.changed ? old : FloodShot.Tile.of(t));
+        }
+        return new FloodShot(now, cell);
+    }
+
+    /** Whether a limit stopped water, in the last step or since. */
     public boolean full() {
         return full;
+    }
+
+    void setFull(boolean full) {
+        this.full = full;
     }
 }

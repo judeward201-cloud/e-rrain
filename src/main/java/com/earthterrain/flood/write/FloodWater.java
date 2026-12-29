@@ -12,4 +12,14 @@ public interface FloodWater {
     default boolean reaches(int chunkX, int chunkZ) {
         return true;
     }
+
+    /** Called before each tick's columns are asked for: the answers stay the same until the next call. False: not known yet, leave all as it is. */
+    default boolean refresh() {
+        return true;
+    }
+
+    /** The water is gone for good: what is left of it in the world is taken away and nobody asks again. */
+    default boolean over() {
+        return false;
+    }
 }

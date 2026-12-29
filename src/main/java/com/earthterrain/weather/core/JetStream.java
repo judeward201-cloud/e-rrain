@@ -46,6 +46,8 @@ public final class JetStream {
     private final Fields fields;
     private final double lapsePerBlock;
     private final int spin;
+    /** The world's seed. */
+    final long seed;
     private final Simplex meander;
     /**
      * Direction the meander waves drift, fixed per seed. Drifting along the local jet direction multiplied a direction
@@ -63,6 +65,7 @@ public final class JetStream {
         this.fields = fields;
         this.lapsePerBlock = lapsePerKm / 1000;
         this.spin = spin >= 0 ? 1 : -1;
+        this.seed = seed;
         this.meander = new Simplex(seed ^ 0x1E7_57E4L);
         double a = 2 * Math.PI * Simplex.hash01(seed ^ 0xD81F7L, 0, 0);
         this.driftX = Math.cos(a);

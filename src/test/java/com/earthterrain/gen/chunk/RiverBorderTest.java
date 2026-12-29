@@ -65,6 +65,21 @@ class RiverBorderTest {
         assertTrue(cut <= 3, cut + " of " + lakes + " lakes cut off:" + at);
     }
 
+    /**
+     * G1.9.41: near a corner a region drew a river of flow 36 to the border because a third region has one there, and the region behind the
+     * border, which that third one lies diagonal to, had none: a stub of one cell. Without {@code RiverNetwork.OWN_BORDERS} it is marked.
+     */
+    @Test
+    void noStubsNearACorner() {
+        RiverScan.Source src = RiverScan.Source.shared(42);
+        ColumnSampler cs = new ColumnSampler(src);
+        RegionMaps m = src.region(12, 6), o = src.region(13, 6);
+        int c = m.index(3327, 1788), r = m.receiver[c];
+        assertEquals(3328, m.globalI(r), "the ground sends its water elsewhere now: pick another place with SteepDropDiag stubs");
+        boolean goesOn = cs.network(o).river[o.index(m.globalI(r), m.globalJ(r))] != 0;
+        assertEquals(goesOn, cs.network(m).river[c] != 0, "a river on one side of the border only");
+    }
+
     /** The marks come from the finished maps only: the same whichever region's network is built first. */
     @Test
     void marksDoNotDependOnBuildOrder() {

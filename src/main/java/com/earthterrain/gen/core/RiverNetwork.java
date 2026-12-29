@@ -139,6 +139,7 @@ public final class RiverNetwork {
             net.depth[e] = channelDepth(trunk == null ? m.flow[c] : Math.max(m.flow[c], mouthFlow[c]));
             double ux = l > 0 ? (bx - ax) / l : 1, uz = l > 0 ? (bz - az) / l : 0;
             boolean onTrunk = trunk != null && trunk.next[c] >= 0;
+            int hold = crossing[c] && !m.isLake(r) ? lastInLake(m, lakes, ground, p) : PIECES;
             for (int k = 0; k <= PIECES; k++) {
                 double x = p[2 * k], z = p[2 * k + 1];
                 double w = net.width(e, k);
@@ -159,9 +160,11 @@ public final class RiverNetwork {
                 // can stand blocks above the water, and the river ended as a wall over the sea (G1.9.25).
                 if (k == PIECES && !onTrunk && m.height[r] <= 0) cp = Math.min(cp, 0);
                 // A river crossing a lake's dry ground runs at the lake's level; from there its outlet comes down.
-                if (crossing[c] && !onTrunk && (k < PIECES || m.isLake(r))) {
+                if (crossing[c] && !onTrunk && (k < PIECES || m.isLake(r)) && (k <= hold || !LAKE_LETS_GO)) {
                     cp = lakeLevel[e * kp + k] = lakes[c];
                     inLake[e * kp + k] = true;
+                } else if (crossing[c] && !onTrunk && k < PIECES) {
+                    cp = Math.min(cp, lakes[c]);
                 }
                 // A stream ends at the plan river's level (streamsStayAbove keeps it above it all the way).
                 if (!onTrunk && trunk != null && trunk.is(r) && k == PIECES) cp = Math.max(cp, trunk.level[r]);
@@ -193,10 +196,10 @@ public final class RiverNetwork {
         backwater(net, next, cap, lakeLevel);
         outlets(net, next, cap, len, lakeLevel, lakeBeside);
         if (trunk != null) streamsStayAbove(net, trunk, next, cap);
-        double[] lv = Rivers.solve(next, cap, len, PIECES, Rivers.MAX_SLOPE, Rivers.MAX_CUT, inLake);
+        double[] lv = Rivers.solve(next, cap, len, PIECES, Rivers.MAX_SLOPE, Rivers.MAX_CUT, inLake, null, Rivers.STEEPEST, Rivers.DEEP_CUT);
         if (Falls.ENABLED && RockField.ENABLED) {
             Falls falls = new Falls(m, wn, net, next, cap, len, lv, inLake, lakeBeside);
-            lv = Rivers.solve(next, cap, len, PIECES, Rivers.MAX_SLOPE, Rivers.MAX_CUT, inLake, falls.lip);
+            lv = Rivers.solve(next, cap, len, PIECES, Rivers.MAX_SLOPE, Rivers.MAX_CUT, inLake, falls.lip, Rivers.STEEPEST, Rivers.DEEP_CUT);
             net.falls = falls.finish(lv);
         }
         if (trunk != null) {
@@ -286,6 +289,13 @@ public final class RiverNetwork {
     public interface Regions { RegionMaps at(int rx, int rz); }
 
     /**
+     * Switch for comparing: near a corner a neighbour's word on a river between this region and a third one doesn't count (G1.9.41). The third
+     * region lies diagonal to that neighbour and never asks it, so this region drew the river to the border and nobody took it on: a stub, mostly
+     * of one cell (seed 42 (106479,57230), flow 36). The third region's own word on that border still counts.
+     */
+    public static volatile boolean OWN_BORDERS = true;
+
+    /**
      * The region's river marks plus the rivers that come in over its borders (G1.5.5.24). Each region marks rivers from its
      * own sources, and a source further upstream than its margin is never seen: a river crossing a border stopped dead there,
      * or began from nothing on the other side (102 of 187 crossings). Here every river of a side neighbour (its own marks)
@@ -311,6 +321,8 @@ public final class RiverNetwork {
                 // Only where it crosses: the neighbour's streams from its own sources inside this region's cells are
                 // this region's to make (importing them all doubled the small streams along the border, with thin dams).
                 if (ownHere == intoHere) continue;
+                int far = ownHere ? r : c, fx = Math.floorDiv(o.globalI(far), in), fz = Math.floorDiv(o.globalJ(far), in);
+                if (OWN_BORDERS && (fx != o.rx || fz != o.rz) && (fx == m.rx || fz == m.rz)) continue;
                 // From the cell and from the neighbour's receiver: this region's receivers may take another way.
                 trace(m, rv, gi, gj);
                 trace(m, rv, o.globalI(r), o.globalJ(r));
@@ -652,6 +664,22 @@ public final class RiverNetwork {
             }
         }
         return out;
+    }
+
+    /** Switch for tests: a river leaving a lake over its dry edge is let go where the lake's water ends (G1.9.41). */
+    public static volatile boolean LAKE_LETS_GO = true;
+
+    /**
+     * The last point of a crossing (see {@link #lakeCrossings}) over the lake's own water, or 0: up to there the lake holds the river at its level.
+     * It held the whole cell, whose path can run on over the edge of a hillside: the river stood 12 blocks above the ground there and
+     * then dropped 24 over 7 (seed 42 (23569,11263)). Past the water it cuts down through the rim like any stream.
+     */
+    private static int lastInLake(RegionMaps m, float[] lakes, Rivers.Ground ground, double[] p) {
+        for (int k = PIECES - 1; k > 0; k--) {
+            double lake = lakeAt(m, lakes, p[2 * k], p[2 * k + 1]);
+            if (!Double.isNaN(lake) && ground.at(p[2 * k], p[2 * k + 1]) < lake) return k;
+        }
+        return 0;
     }
 
     /** The sea has no receivers; a plan river's cell in a pocket under sea level has one ({@link Drainage#throughPockets}), and its river goes on through it. */

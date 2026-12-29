@@ -1,5 +1,6 @@
 package com.earthterrain.weather.core;
 
+import com.earthterrain.gen.core.Simplex;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -103,6 +104,7 @@ public final class AtmosphereGrid {
         pSnap = new float[c]; pTrend = new float[c];
         scratch = new float[c]; scratch2 = new float[c];
         fLift = new float[c]; fTemp = new float[c]; fInstab = new float[c]; fSquall = new float[c];
+        usualSlope = new float[c]; usualConv = new float[c]; trough = new float[c];
         originX = Math.floorDiv(centreX, cs) * cs - n / 2 * cs;
         originZ = Math.floorDiv(centreZ, cs) * cs - n / 2 * cs;
         for (int k = 0; k < c; k++) loadClimate(k);
@@ -129,6 +131,7 @@ public final class AtmosphereGrid {
         int c = n * n;
         scratch = new float[c]; scratch2 = new float[c];
         fLift = new float[c]; fTemp = new float[c]; fInstab = new float[c]; fSquall = new float[c];
+        usualSlope = new float[c]; usualConv = new float[c]; trough = new float[c];
         jet = o.jet; jetU = o.jetU; jetV = o.jetV; jetS = o.jetS; // never changed in place
         jetDay = o.jetDay; jetOX = o.jetOX; jetOZ = o.jetOZ; jetFor = o.jetFor;
         if (o.parent == null) lows.addAll(copies(o.activeLows()));
@@ -201,8 +204,8 @@ public final class AtmosphereGrid {
         return cTemp[k] + seasonalAmp(k) * s;
     }
 
-    /** How well slopes and converging wind lift the air far from any low (1 = as well as inside one). */
-    static final double SETTLED = 0.4;
+    /** How well slopes, converging wind and warm ground lift the air in settled weather (1 = as well as in a low or trough). */
+    static final double SETTLED = 0.05;
     /** Föhn dries the air down to this share of its normal humidity, no further: without a floor, hilly regions dried out for good. */
     static final double FOEHN_DRY = 0.85;
 
@@ -379,18 +382,16 @@ public final class AtmosphereGrid {
         double ang = Math.toRadians(settings.coriolisDeg()) * settings.spin();
         double ca = Math.cos(ang), sa = Math.sin(ang);
         refreshJet(d);
+        refreshUsual(d);
+        refreshTroughs(d);
         for (int k = 0; k < c; k++) {
             int i = k % n, j = k / n;
             int il = Math.max(0, i - 1), ir = Math.min(n - 1, i + 1), jl = Math.max(0, j - 1), jr = Math.min(n - 1, j + 1);
             double gx = -(p[j * n + ir] - p[j * n + il]) / (ir - il) * gradScale, gz = -(p[jr * n + i] - p[jl * n + i]) / (jr - jl) * gradScale;
             // Pressure-gradient flow turned by the Coriolis angle (spin sets the side).
             double wu = gx * ca - gz * sa, wv = gx * sa + gz * ca;
-            double friction = 1 - 0.4 * cForest[k] - 0.3 * Math.min(1, Math.hypot(gradX[k], gradZ[k]) * 5);
-            double tu = (0.6 * cWindU[k] + 0.5 * wu) * friction, tv = (0.6 * cWindV[k] + 0.5 * wv) * friction;
-            // Lee calm: air under a ridge it has just crossed slows down; gaps (valleys) speed up.
-            double dot = tu * gradX[k] + tv * gradZ[k];
-            if (dot < 0) { double lee = 1 - Math.min(0.5, -dot * 8); tu *= lee; tv *= lee; }
-            if (valley[k] < -30) { tu *= 1.2; tv *= 1.2; }
+            double ground = overGround(k, wu, wv);
+            double tu = (0.6 * cWindU[k] + 0.5 * wu) * ground, tv = (0.6 * cWindV[k] + 0.5 * wv) * ground;
             double ts = Math.hypot(tu, tv);
             // Squall gusts along cold fronts.
             if (fSquall[k] > 0) { tu *= 1 + 0.5 * fSquall[k]; tv *= 1 + 0.5 * fSquall[k]; ts *= 1 + 0.5 * fSquall[k]; }
@@ -438,8 +439,8 @@ public final class AtmosphereGrid {
             q[k] += (float) (evap * dt / Season.DAY_SECONDS);
 
             double rh = q[k] / sat0;
-            instab[k] = (float) Math.max(0, (t[k] - tUp[k] - 18) * clamp(rh, 0, 1) + Math.max(0, q[k] - 14) * 0.3 + fInstab[k]);
-            double orog = Math.max(0, u[k] * gradX[k] + v[k] * gradZ[k]);
+            instab[k] = (float) Math.max(0, (t[k] - tUp[k] - 18) * clamp(rh, 0, 1) + Math.max(0, q[k] - 14) * 0.3 + fInstab[k] + TROUGH_INSTAB * trough[k] * clamp(rh, 0, 1));
+            double orog = Math.max(0, u[k] * gradX[k] + v[k] * gradZ[k] - usualSlope[k]);
             int il = Math.max(0, i - 1), ir = Math.min(n - 1, i + 1), jl = Math.max(0, j - 1), jr = Math.min(n - 1, j + 1);
             double div = ((u[j * n + ir] - u[j * n + il]) / (ir - il) + (v[jr * n + i] - v[jl * n + i]) / (jr - jl)) * gradScale;
             double x = originX + (i + 0.5) * cs, z = originZ + (j + 0.5) * cs;
@@ -452,11 +453,11 @@ public final class AtmosphereGrid {
                 if (l.tropical) trop += l.depth * gauss(x - l.x, z - l.z, 0.7 * l.radius);
             }
             double tropInstab = Math.min(TROPICAL_INSTAB_MAX, TROPICAL_INSTAB * trop);
-            // Between lows the air sinks slowly, so a slope or a convergence line alone seldom rains there.
-            double restless = SETTLED + (1 - SETTLED) * Math.min(1, near / 5);
-            // Convection fires with daytime heating over land; over water it stays weak (warm lakes rained without end).
-            double convective = cWater[k] ? 0.35 : 0.5 + 0.8 * Math.max(0, diur);
-            double liftCool = clamp(restless * (Math.min(5, orog * 50) + Math.min(4, Math.max(0, -div) * 8)) + 0.6 * instab[k] * convective + 0.4 * system + fLift[k], 0, 25);
+            // Between lows and troughs the air sinks slowly, so a slope, a convergence line or a hot afternoon alone seldom rains there.
+            double restless = SETTLED + (1 - SETTLED) * Math.max(trough[k], Math.min(1, near / 5));
+            // Convection fires with daytime heating over land; over water it stays weaker.
+            double convective = cWater[k] ? 0.6 : 0.5 + 0.8 * Math.max(0, diur);
+            double liftCool = clamp(restless * (Math.min(5, orog * 50) + Math.min(4, Math.max(0, -div - usualConv[k]) * 8) + 0.6 * instab[k] * convective) + TROUGH_LIFT * trough[k] + LOW_LIFT * system + fLift[k], 0, 25);
             // Added after the lift: the core already rains hard, this only builds the towers and the thunder.
             instab[k] += (float) tropInstab;
             double sat = qs(t[k] - liftCool);
@@ -518,6 +519,99 @@ public final class AtmosphereGrid {
         if (parent == null) updateLows(dt, yearDays, d);
     }
 
+    // ---- the usual wind ----
+
+    /** What forest, slopes, lee sides and valleys leave of a wind at the ground (friction and gaps), for the pressure part (wu, wv) of the wind. */
+    private double overGround(int k, double wu, double wv) {
+        double friction = 1 - 0.4 * cForest[k] - 0.3 * Math.min(1, Math.hypot(gradX[k], gradZ[k]) * 5);
+        // Lee calm: air under a ridge it has just crossed slows down; gaps (valleys) speed up.
+        double dot = ((0.6 * cWindU[k] + 0.5 * wu) * gradX[k] + (0.6 * cWindV[k] + 0.5 * wv) * gradZ[k]) * friction;
+        if (dot < 0) friction *= 1 - Math.min(0.5, -dot * 8);
+        return valley[k] < -30 ? friction * 1.2 : friction;
+    }
+
+    /** How fast the wind usual for the season climbs the slope of each cell, and how much of it meets there. */
+    final float[] usualSlope, usualConv;
+    private double usualDay = Double.NaN;
+    private int usualOX, usualOZ;
+
+    /**
+     * The wind this place has in this season without any weather. The rain it brings to its slopes and where it meets is in the climate map
+     * already (wetter air there): lifting the air for it once more made it rain on the same cells for months (G2.1.30).
+     */
+    private void refreshUsual(double d) {
+        d = Math.floor(d * 4) / 4; // by the clock, so a copy or a loaded grid gets the same at the same moment
+        if (d == usualDay && usualOX == originX && usualOZ == originZ) return;
+        usualDay = d; usualOX = originX; usualOZ = originZ;
+        int c = n * n;
+        float[] ps = new float[c], us = new float[c], vs = new float[c];
+        double mean = 0, monsoon = MONSOON_HPA * Season.factor(d, settings.yearDays());
+        for (int k = 0; k < c; k++) mean += climateTemp(k, d) / c;
+        for (int k = 0; k < c; k++) ps[k] = (float) (-0.8 * (climateTemp(k, d) - mean) * (cWater[k] ? 0.5 : 1) - monsoon * cCont[k]);
+        double ang = Math.toRadians(settings.coriolisDeg()) * settings.spin(), ca = Math.cos(ang), sa = Math.sin(ang);
+        for (int k = 0; k < c; k++) {
+            double gx = -across(ps, k), gz = -down(ps, k), wu = gx * ca - gz * sa, wv = gx * sa + gz * ca, ground = overGround(k, wu, wv);
+            double tu = (0.6 * cWindU[k] + 0.5 * wu) * ground, tv = (0.6 * cWindV[k] + 0.5 * wv) * ground, s = Math.hypot(tu, tv);
+            if (s > MAX_WIND) { tu *= MAX_WIND / s; tv *= MAX_WIND / s; }
+            us[k] = (float) tu; vs[k] = (float) tv;
+        }
+        for (int k = 0; k < c; k++) {
+            usualSlope[k] = (float) Math.max(0, us[k] * gradX[k] + vs[k] * gradZ[k]);
+            usualConv[k] = (float) Math.max(0, -across(us, k) - down(vs, k));
+        }
+    }
+
+    /** Change of a field per 256 blocks to the east and to the south, from the cells on both sides. */
+    private double across(float[] f, int k) {
+        int i = k % n, l = Math.max(0, i - 1), r = Math.min(n - 1, i + 1);
+        return (f[k - i + r] - f[k - i + l]) / (r - l) * gradScale;
+    }
+
+    private double down(float[] f, int k) {
+        int j = k / n, l = Math.max(0, j - 1), r = Math.min(n - 1, j + 1);
+        return (f[k + (r - j) * n] - f[k + (l - j) * n]) / (r - l) * gradScale;
+    }
+
+    // ---- troughs ----
+
+    /** Extra cooling by lift (°C) and extra instability (cold air aloft) in the middle of a trough. */
+    static final double TROUGH_LIFT = 4.5, TROUGH_INSTAB = 2.5;
+    /** Width of the pattern (blocks), its speed (blocks/s; 12 = 14 km a day), and from where in the noise (-1 to 1) a trough begins and is full. */
+    static final double TROUGH_SIZE = 9000, TROUGH_SPEED = 12, TROUGH_FROM = 0.12, TROUGH_FULL = 0.6;
+
+    /** 0 (settled air, sinking slowly) to 1 (middle of a trough) per cell. */
+    final float[] trough;
+    private double troughDay = Double.NaN;
+    private int troughOX, troughOZ;
+    private Simplex troughs;
+    private JetStream troughsFor;
+    private double troughX, troughZ;
+
+    /**
+     * Troughs aloft: areas of a few km where the air is unsettled for some hours, which wander over the land and bring showers between the
+     * lows. They come from the seed, the place and the day alone, so all grids, forecasts and saved worlds agree on them.
+     */
+    private void refreshTroughs(double d) {
+        d = Math.floor(d * 150) / 150; // every 8 s, by the clock as well
+        if (d == troughDay && troughOX == originX && troughOZ == originZ && troughsFor == jet) return;
+        troughDay = d; troughOX = originX; troughOZ = originZ;
+        if (troughs == null || troughsFor != jet) {
+            troughsFor = jet;
+            long seed = jet == null ? 0 : jet.seed;
+            troughs = new Simplex(seed ^ 0x7120_06L);
+            double a = 2 * Math.PI * Simplex.hash01(seed ^ 0x7120_07L, 0, 0);
+            troughX = Math.cos(a); troughZ = Math.sin(a);
+        }
+        double way = d * Season.DAY_SECONDS * TROUGH_SPEED;
+        for (int k = 0; k < n * n; k++) {
+            double x = originX + (k % n + 0.5) * cs, z = originZ + (k / n + 0.5) * cs;
+            // Two sets of waves that cross: troughs move, grow and fade.
+            double v = (troughs.noise((x - troughX * way) / TROUGH_SIZE, (z - troughZ * way) / TROUGH_SIZE)
+                    + troughs.noise((x + troughZ * way) / TROUGH_SIZE + 500, (z - troughX * way) / TROUGH_SIZE - 500)) * 0.7, f = clamp((v - TROUGH_FROM) / (TROUGH_FULL - TROUGH_FROM), 0, 1);
+            trough[k] = (float) (f * f * (3 - 2 * f));
+        }
+    }
+
     // ---- fronts ----
 
     /** Per-cell frontal effects for this sub-step (see {@link Fronts}). */
@@ -557,7 +651,7 @@ public final class AtmosphereGrid {
     /** Instability per hPa of tropical-low depth near its core, and its cap: thunder and towers, no hail (G2.1.27). */
     static final double TROPICAL_INSTAB = 0.2, TROPICAL_INSTAB_MAX = 7;
     /** Frozen high ground: how fast (per day) its air regains the climate's humidity, and from what height (blocks). */
-    static final double HIGH_COLD_MOISTEN = 20, HIGH_FROM = 150, HIGH_COLD_RH = 0.8;
+    static final double HIGH_COLD_MOISTEN = 20, HIGH_FROM = 150, HIGH_COLD_RH = 0.74;
     /** Lowest rain threshold, as a share of the warm-air one (cold air holds little water). */
     static final double COLD_THRESHOLD_FLOOR = 0.1;
     /** Seconds the wind takes to follow the pressure field. */
@@ -802,9 +896,9 @@ public final class AtmosphereGrid {
     }
 
     /** Only the grid that has a place nearest its middle starts lows there, so an overlap does not get twice as many. */
-    private boolean owns(int k) {
+    private boolean owns(double x, double z) {
         if (peers.isEmpty()) return true;
-        double x = originX + (k % n + 0.5) * cs, z = originZ + (k / n + 0.5) * cs, own = inside(x, z);
+        double own = inside(x, z);
         for (AtmosphereGrid g : peers) if (g.inside(x, z) > own) return false;
         return true;
     }
@@ -910,39 +1004,20 @@ public final class AtmosphereGrid {
     private void updateLows(double dt, double yearDays, double d) {
         int c = n * n;
         // Spawn: along the strongest temperature contrast, or over the warmest sea (late summer: cyclones).
-        double spawnChance = dt / (0.3 * Season.DAY_SECONDS);
+        double spawnChance = dt / (NEW_LOW_DAYS * Season.DAY_SECONDS);
         if (lows.size() < MAX_LOWS && random.nextDouble() < spawnChance) {
-            int best = -1; double bestScore = 0; boolean tropical = false;
-            for (int k = 0; k < c; k++) {
-                int i = k % n, j = k / n;
-                if (i == 0 || j == 0 || i == n - 1 || j == n - 1) continue;
-                double gt = Math.hypot(t[k + 1] - t[k - 1], t[k + n] - t[k - n]);
-                double score = gt * (0.5 + random.nextDouble());
-                // Storm track: lows form more often under the jet.
-                if (jetS != null) score *= 1 + JET_SPAWN * jetS[k] / JetStream.CORE_SPEED;
-                boolean trop = cWater[k] && sst[k] > 26 && shear[k] < 1.0;
-                if (trop) score += (sst[k] - 26) * 3 * (0.5 + random.nextDouble());
-                if (score > bestScore) { bestScore = score; best = k; tropical = trop; }
-            }
-            if (best >= 0 && bestScore > 1.0 && !nearLow(best) && owns(best)) {
-                double x = originX + (best % n + 0.5) * cs, z = originZ + (best / n + 0.5) * cs;
-                lows.add(new Low(x, z, 6, tropical ? 3 * cs : 6 * cs, tropical));
-            }
+            Low l = random.nextDouble() < FROM_OUTSIDE ? lowFromOutside() : lowFormsHere();
+            if (l != null && !nearLow(l.x, l.z) && owns(l.x, l.z)) lows.add(l);
         }
+        double allU = 0, allV = 0;
+        for (int k = 0; k < c; k++) { allU += uUp[k] / c; allV += vUp[k] / c; }
         for (int a = lows.size() - 1; a >= 0; a--) {
             Low l = lows.get(a);
-            int k = cellAt(l.x, l.z);
-            if (k < 0) { lows.remove(a); continue; }
-            // Drift with the upper wind around the low, averaged over its radius: the wind of its own cell is mostly the
-            // low's own inflow, which pointed back at the core from every side and trapped lows on cell borders for days.
-            double mu = 0, mv = 0, wsum = 0;
-            int ri = Math.max(1, (int) Math.round(l.radius / cs)), li = k % n, lj = k / n;
-            for (int dj = -ri; dj <= ri; dj++) for (int di = -ri; di <= ri; di++) {
-                int ii = li + di, jj = lj + dj;
-                if (ii < 0 || jj < 0 || ii >= n || jj >= n || di * di + dj * dj > ri * ri) continue;
-                mu += uUp[jj * n + ii]; mv += vUp[jj * n + ii]; wsum++;
-            }
-            mu /= wsum; mv /= wsum;
+            if (inside(l.x, l.z) < -LOW_MARGIN) { lows.remove(a); continue; }
+            int k = nearestCell(l.x, l.z);
+            // Drift with the upper wind of the whole grid: by the wind of its own cell a low followed its own inflow and rocked on a
+            // cell border for days, and by that of its surroundings all lows ended up on the same few tracks (G2.1.30).
+            double mu = allU, mv = allV;
             // Tropical lows curve with the Coriolis spin.
             if (l.tropical) { double s = 0.3 * settings.spin(); double nu = mu - s * mv; mv = mv + s * mu; mu = nu; }
             // Steering: lows keep moving at 12-25 blocks/s (15-30 km a day, a few radii) so their rain passes over
@@ -987,9 +1062,81 @@ public final class AtmosphereGrid {
         }
     }
 
+    /** Cooling by lift near a low's core, °C per hPa of its depth. */
+    static final double LOW_LIFT = 0.25;
+    /** Days between two new lows on average, the share of them that comes in over the edge, and how evenly the others form (°C of contrast every place counts for). */
+    static final double NEW_LOW_DAYS = 0.3, FROM_OUTSIDE = 0.65, EVENLY = 4;
+    /** Cells a low may be off the grid: a deep one that vanished at the edge would let the pressure jump over a third of the grid. */
+    static final int LOW_MARGIN = 9;
+
+    private int nearestCell(double x, double z) {
+        return (int) clamp((z - originZ) / cs, 0, n - 1) * n + (int) clamp((x - originX) / cs, 0, n - 1);
+    }
+
+    /**
+     * A new low somewhere on the grid, likelier where warm air meets cold, under the jet and over warm sea. Always taking the likeliest cell
+     * made them all start at the same few coasts and ranges.
+     */
+    private Low lowFormsHere() {
+        double[] upTo = new double[n * n];
+        double all = 0;
+        for (int k = 0; k < n * n; k++) {
+            int i = k % n, j = k / n;
+            if (i > 0 && j > 0 && i < n - 1 && j < n - 1) {
+                double w = EVENLY + Math.min(4, Math.hypot(t[k + 1] - t[k - 1], t[k + n] - t[k - n]));
+                if (jetS != null) w *= 1 + JET_SPAWN * jetS[k] / JetStream.CORE_SPEED;
+                if (warmSea(k)) w += (sst[k] - 26) * 3;
+                all += w;
+            }
+            upTo[k] = all;
+        }
+        double pick = random.nextDouble() * all;
+        int k = 0;
+        while (k < n * n - 1 && upTo[k] <= pick) k++;
+        boolean tropical = warmSea(k);
+        return new Low(originX + (k % n + 0.5) * cs, originZ + (k / n + 0.5) * cs, 6, tropical ? 3 * cs : 6 * cs, tropical);
+    }
+
+    private boolean warmSea(int k) {
+        return cWater[k] && sst[k] > 26 && shear[k] < 1.0;
+    }
+
+    /** A low that formed somewhere upwind, at any time in its life: without these the upwind side of the grid never saw one. */
+    private Low lowFromOutside() {
+        double[] upTo = new double[4 * n];
+        double all = 0;
+        for (int e = 0; e < 4 * n; e++) {
+            int k = edgeCell(e);
+            double in = e < n ? vUp[k] : e < 2 * n ? -vUp[k] : e < 3 * n ? uUp[k] : -uUp[k];
+            if (in > 0) all += in / Math.max(0.1, Math.hypot(uUp[k], vUp[k]));
+            upTo[e] = all;
+        }
+        if (all <= 0) return null;
+        double pick = random.nextDouble() * all;
+        int e = 0;
+        while (e < 4 * n - 1 && upTo[e] <= pick) e++;
+        int k = edgeCell(e);
+        double off = (LOW_MARGIN - 1) * cs, half = n * cs / 2.0, x = originX + (k % n + 0.5) * cs, z = originZ + (k / n + 0.5) * cs;
+        if (e < n) z -= off; else if (e < 2 * n) z += off; else if (e < 3 * n) x -= off; else x += off;
+        double age = 2.5 * random.nextDouble();
+        Low l = new Low(x, z, age < 1 ? 6 + 15 * age : 21 - 7 * (age - 1), 6 * cs, false);
+        l.age = age;
+        l.hu = uUp[k]; l.hv = vUp[k];
+        return l;
+    }
+
+    /** The cells along the edge: north, south, west, east. */
+    private int edgeCell(int e) {
+        int i = e % n;
+        return e < n ? i : e < 2 * n ? (n - 1) * n + i : e < 3 * n ? i * n : i * n + n - 1;
+    }
+
     /** True when cell k lies within the radius of an existing low (a new one there would stack on it). */
     boolean nearLow(int k) {
-        double x = originX + (k % n + 0.5) * cs, z = originZ + (k / n + 0.5) * cs;
+        return nearLow(originX + (k % n + 0.5) * cs, originZ + (k / n + 0.5) * cs);
+    }
+
+    private boolean nearLow(double x, double z) {
         for (Low l : lows) if (Math.hypot(l.x - x, l.z - z) < l.radius) return true;
         if (seenLows != null) for (Low l : seenLows) if (Math.hypot(l.x - x, l.z - z) < l.radius) return true;
         return false;

@@ -56,4 +56,19 @@ class RiversTest {
         assertEquals(97, lv[2], 1e-9, "further up: at most maxSlope per block above the point below");
         assertEquals(100, lv[1], 1e-9, "far enough up: untouched");
     }
+
+    /** G1.9.40: ground falling 60 blocks over 40 left 24 of them in the last 5 blocks, as steps of 3 and more. */
+    @Test
+    void groundTooSteepForTheCutLimitIsCutDeeperToAnEvenFall() {
+        int[] next = {-1};
+        double[] cap = {160, 160, 156, 135, 111}, len = lengths(1, 5);
+        double[] old = Rivers.solve(next, cap, len, P, 0.8, 8);
+        assertEquals(16, old[3] - old[4], 1e-9, "all that maxCut leaves falls in one piece");
+        double[] lv = Rivers.solve(next, cap, len, P, 0.8, 8, null, null, 1.6, 24);
+        assertNetwork(next, cap, lv);
+        assertEquals(1.6 * 5, lv[3] - lv[4], 1e-9, "cut deeper, to the steepest fall");
+        for (int k = 0; k < P; k++) assertTrue(lv[k] - lv[k + 1] <= Math.max(1.6 * 5, cap[k] - 24 - lv[k + 1]) + 1e-9, "piece " + k);
+        double[] cliff = Rivers.solve(next, new double[]{160, 160, 160, 160, 100}, len, P, 0.8, 8, null, null, 1.6, 24);
+        assertEquals(136, cliff[3], 1e-9, "never cut more than deepCut");
+    }
 }

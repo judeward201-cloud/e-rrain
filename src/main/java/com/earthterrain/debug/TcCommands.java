@@ -19,7 +19,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 
-/** /tc info, /tc map &lt;layer&gt;, /tc region status, /tc ores &lt;radius&gt;, /tc structures &lt;radius&gt;, /tc far &lt;x&gt; &lt;z&gt; &lt;chunks&gt;, /tc locate entrance [mouth|sinkhole]|cave_river, /tc genspeed [reset], /tc placed &lt;pos&gt;, /tc flood &lt;depth&gt;|end. */
+/** /tc info, /tc map &lt;layer&gt;, /tc region status, /tc ores &lt;radius&gt;, /tc structures &lt;radius&gt;, /tc far &lt;x&gt; &lt;z&gt; &lt;chunks&gt;, /tc locate entrance [mouth|sinkhole]|cave_river, /tc genspeed [reset], /tc placed &lt;pos&gt;, /tc flood (see {@link FloodCommands}). */
 public final class TcCommands {
     private TcCommands() {}
 
@@ -44,17 +44,7 @@ public final class TcCommands {
                         .then(Commands.literal("sinkhole").executes(c -> locateEntrance(c, 2))))
                         .then(Commands.literal("cave_river").executes(TcCommands::locateCaveRiver)))
                 .then(Commands.literal("region").then(Commands.literal("status").executes(TcCommands::status)))
-                .then(Commands.literal("flood").then(Commands.literal("end").executes(c -> {
-                            com.earthterrain.flood.write.FloodTest.sink(c.getSource().getLevel());
-                            c.getSource().sendSuccess(() -> Component.literal("The test flood sinks."), false);
-                            return 1;
-                        }))
-                        .then(Commands.argument("depth", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0.1, 16)).executes(c -> {
-                            double depth = com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(c, "depth");
-                            com.earthterrain.flood.write.FloodTest.rise(c.getSource().getLevel(), BlockPos.containing(c.getSource().getPosition()), depth);
-                            c.getSource().sendSuccess(() -> Component.literal("Test flood: a pool 48 blocks wide rises here. /tc flood end lets it sink."), false);
-                            return 1;
-                        })))
+                .then(FloodCommands.command())
                 .then(Commands.literal("placed").then(Commands.argument("pos", BlockPosArgument.blockPos()).executes(TcCommands::placed))));
     }
 

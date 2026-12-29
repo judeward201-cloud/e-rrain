@@ -60,6 +60,7 @@ public class EarthTerrain {
         com.earthterrain.weather.ClearedSnow.register(modEventBus);
         com.earthterrain.placed.PlayerBlocks.register(modEventBus, NeoForge.EVENT_BUS);
         com.earthterrain.flood.write.FloodWaterBlock.register(modEventBus);
+        com.earthterrain.flood.run.Floods.register(NeoForge.EVENT_BUS);
         com.earthterrain.compat.dh.DhConfig.updateOldFile(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve(MODID + "-common.toml"));
         modContainer.registerConfig(net.neoforged.fml.config.ModConfig.Type.COMMON, com.earthterrain.compat.dh.DhConfig.SPEC);
         // Only touch the bridge's classes when Sable is there (they use its types).

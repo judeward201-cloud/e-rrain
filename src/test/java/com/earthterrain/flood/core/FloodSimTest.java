@@ -165,6 +165,69 @@ class FloodSimTest {
         }
     }
 
+    private static FloodGround withRiver(Height h, Height river) {
+        FloodGround g = ground(h);
+        return new FloodGround() {
+            @Override
+            public boolean fill(int tx, int tz, float[] out) {
+                return g.fill(tx, tz, out);
+            }
+
+            @Override
+            public float[] river(int tx, int tz) {
+                float[] d = new float[64 * 64];
+                for (int k = 0; k < d.length; k++) d[k] = (float) river.at(tx * 64 + k % 64, tz * 64 + k / 64);
+                return d;
+            }
+        };
+    }
+
+    /** G3.1.2.2: the flood on a river runs with it: together they carry what Manning says for the whole depth, not for a thin sheet. */
+    @Test
+    void aRiverCarriesWhatItsWholeDepthCan() {
+        double slope = 0.002, n = 0.04, deep = 4;
+        for (double want : new double[] {0.5, 2, 4}) { // the flood's depth
+            double q = (Math.pow(deep + want, 5 / 3.0) - Math.pow(deep, 5 / 3.0)) * Math.sqrt(slope) / n; // blocks² a second
+            FloodSim s = new FloodSim(withRiver((x, z) -> z < 0 || z > 4 || x < 0 || x > 300 ? 150 : 100 - x * 2 * slope, (x, z) -> z < 0 || z > 4 || x < 0 || x > 300 ? 0 : deep), 2, n, 100);
+            for (int z = 0; z < 5; z++) s.hold(300, z, 100 - 600 * slope + want);
+            for (double t = 0; t < 1000; t += 0.25) {
+                for (int z = 0; z < 5; z++) s.add(0, z, q * 2 * 0.25);
+                s.advance(0.25, 0.0625, 0.25);
+            }
+            for (int x = 60; x < 280; x += 20) assertEquals(want, s.depth(x, 2), 0.1 * want, "at " + x);
+            assertEquals(s.balance(), s.units());
+        }
+    }
+
+    /** G3.1.2.2: once nothing feeds the flood, the river takes it out of the tiles there are; water on land still opens new ones. */
+    @Test
+    void riversLeaveWithTheWater() {
+        for (boolean leave : new boolean[] {false, true}) {
+            FloodSim s = new FloodSim(withRiver((x, z) -> z < 20 || z > 24 || x < 0 ? 150 : 100 - x * 0.004, (x, z) -> z < 20 || z > 24 || x < 0 ? 0 : 4), 2, 0.04, 100);
+            s.setRiversLeave(leave);
+            for (int x = 0; x < 50; x++) for (int z = 20; z < 25; z++) s.add(x, z, 8);
+            for (int i = 0; i < 2400; i++) s.advance(0.25, 0.0625, 0.25);
+            assertEquals(s.balance(), s.units());
+            assertEquals(leave ? 1 : 5, Math.min(5, s.tileCount()));
+            if (leave) assertTrue(s.volume() < 0.05 * s.added(), "it ran off: " + s.volume() + " of " + s.added());
+            else assertEquals(0, s.removed());
+        }
+    }
+
+    /** G3.1.2.3: one deep pool and one fast sheet of water in a tile don't ask for the step a deep and fast flow would need. */
+    @Test
+    void theStepFitsTheCellsNotTheTile() {
+        FloodSim s = new FloodSim(ground((x, z) -> x < 0 || x > 63 || z < 0 || z > 63 ? 200 : z == 30 ? 150 : z < 30 ? 60 : 100 - x * 0.1), 2, 0.04, 100);
+        for (int z = 0; z < 30; z++) for (int x = 0; x < 64; x++) s.add(x, z, 4 * 6);
+        for (int i = 0; i < 100; i++) {
+            for (int z = 31; z < 64; z++) s.add(0, z, 2);
+            s.step(0.125);
+        }
+        double wave = Math.sqrt(2.5 * 9.81 * 6);
+        assertTrue(s.speedX(40, 50) > 1.5, "the sheet runs: " + s.speedX(40, 50));
+        assertEquals(2 / wave, s.safeStep(), 0.002);
+    }
+
     @Test
     void waterStopsAtAWallAndRunsOnWhenItBreaks() {
         FloodSim s = new FloodSim(ground((x, z) -> x < 0 || z < 0 || x >= 100 || z >= 20 ? 100 : x == 50 ? 67 : 60), 2, 0.03, 100);
@@ -233,7 +296,7 @@ class FloodSimTest {
     }
 
     @Test
-    void noGroundOrNoRoomIsAWall() {
+    void noGroundIsAWallAndNoRoomLetsTheWaterGo() {
         boolean[] known = {false};
         FloodSim s = new FloodSim((tx, tz, out) -> {
             java.util.Arrays.fill(out, 60);
@@ -242,11 +305,14 @@ class FloodSimTest {
         for (int i = 0; i < 400; i++) { s.add(60, 30, 100); s.step(0.25); }
         assertEquals(1, s.tileCount());
         assertEquals(40_000, s.volume(), 1);
+        assertEquals(0, s.removed());
         known[0] = true;
         for (int i = 0; i < 600; i++) s.step(0.25);
         assertEquals(5, s.tileCount());
         assertTrue(s.full());
         assertEquals(s.balance(), s.units());
-        assertTrue(s.depth(70, 30) > 0.3);
+        assertTrue(s.removed() > 1000, "it runs off where there is no room: " + s.removed());
+        assertTrue(s.depth(70, 30) > 0.1);
+        assertTrue(s.depth(127, 30) < s.depth(100, 30), "no pile at the edge");
     }
 }

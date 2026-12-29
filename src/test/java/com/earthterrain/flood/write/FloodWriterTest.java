@@ -236,4 +236,29 @@ class FloodWriterTest {
         }
         assertEquals(before, world.changes);
     }
+
+    @Test
+    void takesLeftoversAwayWithoutAFloodAndThenRests() {
+        water.depth = 2;
+        settle();
+        writer.show(null);
+        assertFalse(writer.idle());
+        for (int i = 0; i < 100 && !writer.idle(); i++) assertTrue(writer.tick(50, 4096) <= 50);
+        assertEquals(0, world.flooded());
+        assertTrue(writer.idle(), "it forgets chunks without flood water");
+
+        // A chunk with flood water in it loads while no flood runs.
+        world.set(3, 70, 3, 5);
+        writer.load(0, 0);
+        writer.found(3, 70, 3);
+        writer.tick(1500, 4096);
+        writer.tick(1500, 4096);
+        assertEquals(0, world.flooded());
+        assertTrue(writer.idle());
+
+        writer.show(water);
+        writer.load(0, 0);
+        settle();
+        assertEquals(512, world.flooded(), "and it writes again when there is a flood");
+    }
 }

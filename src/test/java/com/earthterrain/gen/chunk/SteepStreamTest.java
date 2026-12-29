@@ -30,4 +30,43 @@ class SteepStreamTest {
             assertEquals(0, s.steps3(), s.toString());
         }
     }
+
+    /**
+     * G1.9.40: the ground beside this stream falls faster than {@code Rivers.MAX_CUT} evens out: 5 steps of 3 and a wall of 5 before
+     * the bed was cut deeper there ({@code Rivers.STEEPEST}). It is the old third place of the test above, a little wider.
+     */
+    @Test
+    void streamDownAVerySteepSideFallsEvenly() throws Exception {
+        RiverScan.Stats s = RiverScan.scan(RiverScan.Source.shared(8675309), 3130, 7260, 3290, 7400, null, false);
+        assertTrue(s.water() > 200, "no stream there: " + s);
+        assertEquals(0, s.walls(), s.toString());
+        assertEquals(0, s.steps3(), s.toString());
+    }
+
+    /**
+     * G1.5.5.37: three streams met within 30 blocks on a region border, one a stub of a single cell lying flat 20 blocks below the
+     * others: 11 dry walls of 5-6 between their banks (batch 50). Batch 51 moved the western stream, so only the spot is watched here.
+     */
+    @Test
+    void noWallsWhereStreamsMeetOnARegionBorder() throws Exception {
+        RiverScan.Stats s = RiverScan.scan(RiverScan.Source.shared(42), 16320, 4440, 16464, 4584, null, false);
+        assertTrue(s.water() > 200, "no stream there: " + s);
+        assertEquals(0, s.walls(), s.toString());
+        assertEquals(0, s.steps3(), s.toString());
+    }
+
+    /**
+     * G1.9.41: a river leaving a lake over its dry edge was held at the lake's level for a whole cell, also past the edge of a hillside,
+     * and then dropped 24 blocks over 7: 12, 9 and 2 steps of 3+ at these places without {@code RiverNetwork.LAKE_LETS_GO}.
+     */
+    @Test
+    void riverLeavingALakeCutsIntoTheEdge() throws Exception {
+        long[][] at = {{42, 23540, 11230, 23600, 11310}, {8675309, 37920, 61400, 37990, 61480}, {8675309, 42120, 57600, 42190, 57670}};
+        for (long[] a : at) {
+            RiverScan.Stats s = RiverScan.scan(RiverScan.Source.shared(a[0]), (int) a[1], (int) a[2], (int) a[3], (int) a[4], null, false);
+            assertTrue(s.water() > 200, "no river there: " + s);
+            assertEquals(0, s.steps3(), s.toString());
+            assertEquals(0, s.above1(), s.toString());
+        }
+    }
 }

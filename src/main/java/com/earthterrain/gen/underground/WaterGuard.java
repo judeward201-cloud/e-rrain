@@ -43,13 +43,20 @@ public final class WaterGuard {
      * @param ground false lifts the ground rule: only the water rule ({@link #waterLimit})
      */
     public static int[] ceilings(ColumnSampler cs, int x0, int z0, int[] top, boolean[] wet, boolean ground) {
-        cs.prepareRivers(x0 - WET_BESIDE, z0 - WET_BESIDE, x0 + 15 + WET_BESIDE, z0 + 15 + WET_BESIDE);
-        ColumnSampler.Column c = new ColumnSampler.Column();
-        return ceilings(cs, (x, z) -> {
-            cs.sample(x, z, c);
-            return c;
-        }, x0, z0, top, wet, ground);
+        Looked l = (Looked) cs.guardLooked;
+        if (l == null || l.x0 != x0 || l.z0 != z0) {
+            cs.prepareRivers(x0 - WET_BESIDE, z0 - WET_BESIDE, x0 + 15 + WET_BESIDE, z0 + 15 + WET_BESIDE);
+            ColumnSampler.Column c = new ColumnSampler.Column();
+            cs.guardLooked = l = new Looked(x0, z0, around(cs, (x, z) -> {
+                cs.sample(x, z, c);
+                return c;
+            }, x0, z0));
+        }
+        return limits(l.at, top, wet, ground);
     }
+
+    /** What {@link #around} found for a chunk: entrances, caves and the biomes' carvers ask for the same columns one after another (G5.2.12). */
+    private record Looked(int x0, int z0, int[] at) {}
 
     /** Where {@link #ceilings} gets its columns from; the one it gave last may change with the next. */
     interface Columns {
@@ -58,15 +65,38 @@ public final class WaterGuard {
 
     /** As the other, with the columns from {@code from} and the rivers {@code cs} has collected, which have to reach round the chunk. */
     static int[] ceilings(ColumnSampler cs, Columns from, int x0, int z0, int[] top, boolean[] wet, boolean ground) {
-        int[] out = new int[256];
-        for (int i = 0; i < 256; i++) out[i] = ground ? limit(top[i], wet[i]) : waterLimit(top[i], wet[i]);
+        return limits(around(cs, from, x0, z0), top, wet, ground);
+    }
+
+    /** Values kept of a column: dx, dz, its limit if only water counts and its reach then, its limit if the ground counts too and its reach then. */
+    private static final int KEPT = 6;
+
+    /** All columns a chunk's limits depend on, {@link #KEPT} values each. */
+    private static int[] around(ColumnSampler cs, Columns from, int x0, int z0) {
+        int side = (15 + WET_BESIDE + BESIDE) / STEP + 1, n = 0;
+        int[] out = new int[KEPT * side * side];
         for (int dz = -BESIDE; dz <= 15 + WET_BESIDE; dz += STEP) {
-            for (int dx = -BESIDE; dx <= 15 + WET_BESIDE; dx += STEP) look(from.at(x0 + dx, z0 + dz), dx, dz, ground, out);
+            for (int dx = -BESIDE; dx <= 15 + WET_BESIDE; dx += STEP) n = look(from.at(x0 + dx, z0 + dz), dx, dz, out, n);
         }
         int[] river = cs.narrowRiverBlocks(x0 - WET_BESIDE, z0 - WET_BESIDE, x0 + 15 + WET_BESIDE, z0 + 15 + WET_BESIDE, NARROW, STEP);
-        for (int k = 0; k < river.length; k += 2) look(from.at(river[k], river[k + 1]), river[k] - x0, river[k + 1] - z0, ground, out);
         int[] sea = cs.seaCaveBlocks(x0 - WET_BESIDE, z0 - WET_BESIDE, x0 + 15 + WET_BESIDE, z0 + 15 + WET_BESIDE);
-        for (int k = 0; k < sea.length; k += 2) look(from.at(sea[k], sea[k + 1]), sea[k] - x0, sea[k + 1] - z0, ground, out);
+        out = java.util.Arrays.copyOf(out, n + KEPT * (river.length + sea.length) / 2);
+        for (int[] at : new int[][]{river, sea}) for (int k = 0; k < at.length; k += 2) n = look(from.at(at[k], at[k + 1]), at[k] - x0, at[k + 1] - z0, out, n);
+        return out;
+    }
+
+    private static int[] limits(int[] around, int[] top, boolean[] wet, boolean ground) {
+        int[] out = new int[256];
+        for (int i = 0; i < 256; i++) out[i] = ground ? limit(top[i], wet[i]) : waterLimit(top[i], wet[i]);
+        for (int k = 0; k < around.length; k += KEPT) {
+            int dx = around[k], dz = around[k + 1], lim = around[ground ? k + 4 : k + 2], reach = around[ground ? k + 5 : k + 3];
+            if (lim == Integer.MAX_VALUE) continue;
+            for (int z = Math.max(0, dz - reach); z <= Math.min(15, dz + reach); z++) {
+                for (int x = Math.max(0, dx - reach); x <= Math.min(15, dx + reach); x++) {
+                    if (lim < out[z * 16 + x]) out[z * 16 + x] = lim;
+                }
+            }
+        }
         return out;
     }
 
@@ -76,24 +106,25 @@ public final class WaterGuard {
         return limits;
     }
 
-    /** Holds the columns around (dx, dz) to the limit of {@code c}, the column there. */
-    private static void look(ColumnSampler.Column c, int dx, int dz, boolean ground, int[] out) {
+    /** The limits that {@code c}, the column at (dx, dz), sets for the columns around it. */
+    private static int look(ColumnSampler.Column c, int dx, int dz, int[] out, int n) {
         int t = c.groundY(); // under an overhang, not its top (G1.9.8)
         boolean w = c.waterTop > t || c.seaCave; // a sea cave's floor is under water
         // The middle of a channel may be a few blocks away and deeper than here (G1.6.1.10).
         if (w && c.channelBed < t) t = Math.max(t - DEEPER, c.channelBed);
-        int lim = w || ground ? limit(t, w) : Integer.MAX_VALUE, reach = w ? WET_BESIDE : BESIDE;
-        if (!w && c.waterBeside != Integer.MIN_VALUE) {
-            // Dry, but water lies within a few blocks: a tip of it may be between the looked-at blocks (G1.6.1.10).
-            lim = Math.min(lim, Math.min(t, c.waterBeside) - BED);
-            reach = WET_BESIDE;
-        }
-        if (lim == Integer.MAX_VALUE) return;
-        for (int z = Math.max(0, dz - reach); z <= Math.min(15, dz + reach); z++) {
-            for (int x = Math.max(0, dx - reach); x <= Math.min(15, dx + reach); x++) {
-                if (lim < out[z * 16 + x]) out[z * 16 + x] = lim;
+        out[n] = dx;
+        out[n + 1] = dz;
+        for (int k = 0; k < 2; k++) {
+            int lim = w || k == 1 ? limit(t, w) : Integer.MAX_VALUE, reach = w ? WET_BESIDE : BESIDE;
+            if (!w && c.waterBeside != Integer.MIN_VALUE) {
+                // Dry, but water lies within a few blocks: a tip of it may be between the looked-at blocks (G1.6.1.10).
+                lim = Math.min(lim, Math.min(t, c.waterBeside) - BED);
+                reach = WET_BESIDE;
             }
+            out[n + 2 + 2 * k] = lim;
+            out[n + 3 + 2 * k] = reach;
         }
+        return n + KEPT;
     }
 
     /** Patches of {@link #OPEN_CELL} blocks where the biomes' carvers may open at the surface, a share {@link #OPEN_SHARE}. */

@@ -7,7 +7,6 @@ import net.minecraft.server.level.ServerLevel;
 public final class FloodTest implements FloodWater {
     private static final int RADIUS = 24;
     private static final double PER_TICK = 0.01;
-    private static FloodTest current;
 
     private final ServerLevel level;
     private final BlockPos middle;
@@ -22,15 +21,24 @@ public final class FloodTest implements FloodWater {
         start = level.getGameTime();
     }
 
-    public static void rise(ServerLevel level, BlockPos middle, double depth) {
-        current = new FloodTest(level, middle, depth);
-        FloodWriting.start(level, current);
+    /** False if a real flood runs in this dimension: the pool would push it aside. */
+    public static boolean rise(ServerLevel level, BlockPos middle, double depth) {
+        FloodWater now = FloodWriting.shown(level);
+        if (now != null && !now.over() && !(now instanceof FloodTest)) return false;
+        FloodWriting.show(level, new FloodTest(level, middle, depth));
+        return true;
     }
 
-    /** Lets the water sink; with none running, takes away what an earlier one left in the loaded chunks. */
-    public static void sink(ServerLevel level) {
-        if (!FloodWriting.isRunning() || current == null || current.level != level) rise(level, BlockPos.ZERO, 0);
-        current.sinksFrom = level.getGameTime();
+    /** Lets the pool sink. False if there is none. */
+    public static boolean sink(ServerLevel level) {
+        if (!(FloodWriting.shown(level) instanceof FloodTest t)) return false;
+        t.sinksFrom = Math.min(t.sinksFrom, level.getGameTime());
+        return true;
+    }
+
+    @Override
+    public boolean over() {
+        return level.getGameTime() > sinksFrom && surface() <= middle.getY();
     }
 
     private double surface() {

@@ -18,7 +18,7 @@ A fast band of upper wind that follows the seed's polar front: the line where la
 - Wind along the contour, cold side on the Coriolis spin side (spin +1: cold on the left). Speed = `CORE_SPEED` (4 ≈ 40 m/s) × strength (1 winter … 0.6 summer) × exp(−(d/2,500)²), d = (T − threshold)/|∇T|.
 - Meanders: the core is shifted across the jet by up to 3,000 blocks (added to the core distance) by seeded simplex noise (~20 km waves) drifting one wavelength per 6 days in a fixed per-seed direction.
 - Speed also scales with the gradient: × min(1, |∇T| / `FULL_GRADIENT` 1.6e-5) (thermal wind grows with the contrast; median core gradient over 20 seeds is 1.2e-5). The upstream and meander offsets fade the same way.
-- Storm track (G2.1.20.3): `AtmosphereGrid` samples the jet at its cell centres every 0.05 day (or when it moves) and adds it to the upper wind target, so lows (steered by the upper wind) drift along it and shear rises at its edge; the low spawn score is × (1 + 1.5 × jet/core speed).
+- Storm track (G2.1.20.3): `AtmosphereGrid` samples the jet at its cell centres every 0.05 day (or when it moves) and adds it to the upper wind target, so lows (steered by the upper wind) drift along it and shear rises at its edge; where a low forms, its chance is × (1 + 1.5 × jet/core speed). Since G2.1.30 (2026-12-29) lows follow the mean upper wind of the whole background grid, so the jet pushes them all alike instead of drawing them onto one track.
 - Cost: ~0.07 ms per sample once the lattice is cached.
 
 ## Talks to

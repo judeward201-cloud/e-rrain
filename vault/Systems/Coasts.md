@@ -144,7 +144,11 @@ Switch off to compare: `GenTool --coasts 0` ; `GenTool --fjords 0`, `RiverScan -
   - Carving there (G5.2.12, 2026-12-29, `CarveCost`: processor time, 36 chunks round 8675309 (-2925,-4322), nine runs of the batch 50 code), without -> with chalk cliffs: first look about 9 -> 12 ms a chunk, after that
     about 5.5 -> 8. So they do make it slower. Of the extra samples a third is the one-time search for headlands (`ChalkHeads.find`), nearly all the rest the ground columns `WaterGuard.ceilings` asks for
     when it keeps caves off the water (among them `Coves.height`, a sixth). Tried, same blocks, dropped because the gain (2-6%) was within the noise: a box round each cove, one lake check per map cell, asking
-    for open water before the ground. Next idea: let the guard read the columns the chunk fill already kept (`ColumnSampler.keepGround`).
+    for open water before the ground.
+  - **Made cheaper, same blocks (G5.2.12, 2026-12-29):** entrances, caves and the biomes' carvers each asked `WaterGuard.ceilings` for the same columns of a chunk, up to three times. It now looks once per chunk and
+    sampler (`ColumnSampler.guardLooked`). `CarveCost`, chalk cliffs, two runs each, before -> after in ms a chunk: 8675309 (-2925,-4322) first 13.9 / 14.3 -> 10.4 / 9.6, again 8.3 / 8.7 -> 7.8 / 7.4;
+    42 (-2340,-1067) first 15.2 / 13.0 -> 13.9 / 13.9 (noise), again 9.1 / 9.1 -> 6.1 / 6.5. Places without chalk gain at seed 42 too (again 6.9 / 6.9 -> 5.6 / 4.8), at 8675309 nothing clear. Blocks compared: 576 spread
+    chunks of seed 42 (`BlockPrint`) and both cliffs. Chalk cliffs still cost more than none; what is left is the search for headlands and the first look. Not built: handing the fill's columns on to the carving, which is a later step of the chunk, so they would have to stay in memory.
   - Places (spots to stand on worked out, not tried in game): 42: five shrinking blocks `/tp @s -2370 75 -960 facing -2340 85 -1067`; 8675309: long white line with coves, headland and pillars `/tp @s -2950 90 -4395 facing -2900 85 -4250`;
     777: row of five blocks at 17244,-11424, `/tp @s 17330 85 -11540 facing 17322 85 -11442`.
   - Pictures: ![[coast-chalk-water.png]] ![[coast-chalk-air.png]] ![[coast-chalk-coves.png]]

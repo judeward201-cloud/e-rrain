@@ -11,16 +11,18 @@ import org.junit.jupiter.api.Test;
 class LakeBankTest {
     /**
      * G1.9.31: the bank inside a lake's drawn area sloped down to a lower river, the rim just outside it still stood at
-     * the lake's level: a dry wall of 8-11 blocks near (-276,4437) (19 faces). Both are one slope now. That lake was gone
-     * once plan rivers stopped standing level up to a tile edge (G1.5.5.29), and the next one, at seed 42 (8320,7900), once both regions
-     * knew the river below it (G1.5.5.36). The third went with the coast
-     * ranges of G1.9.37. This is a lake above a river, with 2 faces when the rim doesn't follow the bank (the most among 40 lakes).
+     * the lake's level: a dry wall of 8-11 blocks (first seen near seed 42 (-276,4437)). Both are one slope now. The lake of this
+     * test went or weakened four times as the terrain changed, so it counts the faces without the rule too: if that fails, look for
+     * another lake with {@link LakeWallSearch}. Here a lake runs along a river 9 below it.
      */
     @Test
     void noDryWallBesideLake() {
-        int[] n = LakeBankDiag.scan(RiverScan.Source.shared(42L), 11934, 3486, 12194, 3746, false, 4);
-        assertTrue(n[3] > 100, "the lake is still there");
+        RiverScan.Source src = RiverScan.Source.shared(8675309L);
+        int[] n = LakeBankDiag.scan(src, 46832, 55152, 47184, 55376, false, 4);
+        assertTrue(n[3] > 1000, "the lake is still there");
         assertEquals(0, n[0], "dry faces of 5+ blocks beside the lake");
+        int without = LakeBankDiag.scan(src, 46832, 55152, 47184, 55376, false, 0, false)[0];
+        assertTrue(without >= 15, "this lake no longer shows what the rule does: " + without + " faces without it");
     }
 
     /**

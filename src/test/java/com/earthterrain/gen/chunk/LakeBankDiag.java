@@ -9,7 +9,13 @@ package com.earthterrain.gen.chunk;
  */
 public class LakeBankDiag {
     static int[] scan(RiverScan.Source src, int x0, int z0, int x1, int z1, boolean map, int show) {
+        return scan(src, x0, z0, x1, z1, map, show, true);
+    }
+
+    /** As above; {@code rule} false: the rim outside a lake stays at its level beside a lower river, as before G1.9.31. */
+    static int[] scan(RiverScan.Source src, int x0, int z0, int x1, int z1, boolean map, int show, boolean rule) {
         ColumnSampler cs = new ColumnSampler(src);
+        cs.rimBank = rule;
         cs.smallRelief = false;
         ColumnSampler.Column c = new ColumnSampler.Column();
         int w = x1 - x0, h = z1 - z0;

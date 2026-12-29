@@ -106,7 +106,7 @@ public final class RangeShoreScan {
             }
             if (top >= 2000) for (int q = 0; q < top; q++) sea[st[q]] = true;
         }
-        // Where land sank under the sea there is no shelf (Shelf's troughs): fjords, but also single cells beside a deep floor.
+        // Where land sank under the sea there may be a fjord without shelf (Shelf.troughs), or a single cell that slid off beside a deep floor (shelf since G1.9.39).
         int sunk = 0, alone = 0, deep = 0;
         StringBuilder holes = new StringBuilder();
         for (int j = 6; j < n - 6; j++) for (int i = 6; i < n - 6; i++) {

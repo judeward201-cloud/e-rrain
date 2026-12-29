@@ -73,6 +73,24 @@ class ShelfTest {
         assertTrue(off / cells < 0.2 && most < 10, "mean difference " + off / cells + ", most " + most);
     }
 
+    /** G1.9.39: land that slid off into deep water beside the old coast is no fjord, and the shelf goes on past it. */
+    @Test
+    void onlyTroughsThatReachInlandCutTheShelf() {
+        GenSettings s = GenSettings.DEFAULT;
+        RegionMaps m = new RegionMaps(0, 0, s.cellsPerRegion(), s.marginCells(), s.cellSize());
+        int n = m.n, coast = 60;
+        for (int c = 0; c < n * n; c++) m.height[c] = m.preHeight[c] = c / n < coast ? -150 : 40;
+        for (int i = 30; i < 34; i++) m.height[coast * n + i] = -70; // a stretch of shore slid off
+        for (int j = coast; j < coast + 12; j++) m.height[j * n + 100] = -40; // a glacier's trough
+        int[] t = Shelf.troughs(m, java.util.List.of());
+        for (int c = 0; c < n * n; c++) assertEquals(c % n == 100 && c / n >= coast && c / n < coast + 12, t[c] == c, "cell " + c % n + "," + c / n);
+
+        Shelf.apply(m, new WorldNoise(42, s), new RockField(new WorldNoise(42, s)));
+        int out = coast - 6;
+        assertTrue(m.height[out * n + 31] > -60, "a shelf before the shore that slid off: " + m.height[out * n + 31]);
+        assertTrue(m.height[out * n + 100] < m.height[out * n + 31] - 10, "less of it before the fjord: " + m.height[out * n + 100]);
+    }
+
     private static RegionMaps base(WorldNoise wn, GenSettings s, int rx) {
         RegionMaps m = new RegionMaps(rx, 0, s.cellsPerRegion(), s.marginCells(), s.cellSize());
         Terrain.base(m, s, wn);

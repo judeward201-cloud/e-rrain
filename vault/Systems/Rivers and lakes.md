@@ -3,7 +3,7 @@ status: needs work
 tasks: [G1.3.2, G1.5.2, G1.9.32, G1.9.15.2.5]
 code: [gen.core.Hydrology, gen.core.Trunk, gen.core.RiverNetwork, gen.core.Rivers, gen.core.LakeBeds, gen.core.GiantFalls, gen.chunk.GiantGround, gen.chunk.ColumnSampler]
 spec: ["Sources and rivers", "Lakes", "Height above nearest drainage (HAND)"]
-updated: 2026-12-23
+updated: 2026-12-29
 ---
 # Rivers and lakes
 
@@ -28,6 +28,9 @@ basins and drain through outlets. Water never runs uphill and never stands as a 
   they end in (`RiverNetwork.streamsStayAbove`).
 - **Levels are solved over the whole network**, not per path: never rising downstream, tributaries meet at the
   river's level, region rivers come down to a plan river's level before joining, rivers pass through lakes at the lake level.
+- **Streams on very steep ground** (G1.9.40): the bed is cut up to `Rivers.MAX_CUT` 8 deep to keep the water under 0.8 blocks of fall per
+  block. Where that isn't enough it is cut deeper, up to `Rivers.DEEP_CUT` 24, until it falls by `Rivers.STEEPEST` 1.6 per block. Only region
+  streams (`RiverNetwork`); the plan's levels use the old rule, so the region maps don't change.
 - **Region river paths follow the ground** (`Rivers.valleyPath`): meander warp (weaker on steep ground), nodes moved
   to the lowest ground within 12 blocks, then the points of a cell move sideways together as one smooth bulge (up to
   6 blocks) toward the lowest ground. Rivers are no wider than their valley floor (`Rivers.valleyFloorHalfWidth`).
@@ -375,6 +378,34 @@ ground alone that is within `SHORE_LEVEL` (2) blocks of a lake's level, out to `
 Test: `LakeShoreTest.bumpsLeaveLakeEdgesAlone`. Shores move a little against older chunks, so it needs the batch's generator bump.
 
 ## History
+- 2026-12-29 terrain batch 52, all features together (`testAll` 800 tests, none failed). Standard areas main -> batch: steps of 2+ 547 -> 547, of 3+ 0, above bank 0, walls 1092 -> 1092. 207 areas of 200 x 200 (some overlap)
+  round the steepest streams at sea mouths, lakes and region borders (18 regions a seed, 42, 777, 8675309): steps of 3+ 192 -> 109, of 2+ 9154 -> 8949, walls 452 -> 411, above bank 0. Two got worse, both by the
+  deeper cut (G1.9.40) alone: 777 (-23123,-21214) walls 28 -> 59 (steps of 3+ 59 -> 50), 777 (-245,-3589) one step of 3. At the first the hillside falls about 2.4 a block for over 100 blocks: the cut soon
+  reaches all 24 (`DEEP_CUT`) and stays there, so the stream runs as steeply as before, only in a deeper trench. The cut helps where the steep piece is short. `DEEP_CUT` 16 or 12 there: walls 47 / 39, steps of 3+ 53 / 57.
+- 2026-12-29 a river leaving a lake cuts into the lake's edge (G1.9.41, claude/river-drops; `RiverNetwork.lastInLake`, `LAKE_LETS_GO`). A river crossing a
+  lake's dry ground was held at the lake's level for the whole cell, but its path can run on over a hillside: at seed 42 (23569,11263) it stood 12 blocks above
+  the ground and then dropped 24 over 7. Now the lake holds it only up to the last point over the lake's own water; after that it is an ordinary stream, sunk into the
+  ground (and may have a fall by the rules of `Falls`). Steps of 3+ (140 x 140): 42 (23569,11263) 12 -> 0, 8675309 (37957,61445) 9 -> 0, (42156,57643) 2 -> 0; steps of 2+ 134 -> 79,
+  walls 42 -> 24, water 8,697 -> 7,670 columns, because the wide level water over the dry rim is gone. Standard areas the same (547 / 0 / 1092, above bank 0). `SteepStreamTest`.
+  Left: 8675309 (46771,56372), 3 steps of 3-5 and 6 walls (was 4): another cause, a steep stream runs down along a lake's corner before it flows in.
+- 2026-12-29 stream stubs at region borders (G1.9.41, `RiverNetwork.OWN_BORDERS`). Near a corner a region believed a neighbour about a river between itself and a third region, which
+  lies diagonal to that neighbour and never asks it: the river was drawn to the border and nobody took it on. Now only the region behind that border counts. `SteepDropDiag stubs`
+  over 72 regions of seeds 42, 777 and 8675309, about 127,000 stream cells: 186 stubs of one cell, 18 -> 8 of them 3+ blocks off or ending in the ground. `RiverBorderTest.noStubsNearACorner`. `RiverBorderScan` over 14 regions of 42 and 777: broken crossings 7 -> 5, whole ones 198 -> 191 (streams both sides had only by hearsay are gone on both).
+  Left: 4 end in the ground because the two maps send the border cell to different cells behind the border (42 (16399,75), (131063,10753), (106467,57305), 777 (-8184,-2397)), 4 join a
+  stream at another level, which the drawing evens out. Mending the first kind means drawing that cell the neighbour's way; not done, it is rare and could double streams.
+  Whether batch 50's stub at 42 (16392,4510) was of the mended kind can't be told any more: it is not near a corner, so probably of the first kind left.
+- 2026-12-29 very steep streams fall evenly (G1.9.40, claude/stream-steps). What `MAX_CUT` couldn't even out came in one piece, 15 blocks over 6.
+  Seed 8675309 (3179,7345): steps of 3+ 5 -> 0, the wall gone. Stream pieces falling over 1.7 per block on seeds 42 and 8675309: 62 in 26 regions -> 7 in 31.
+  The 16 steepest places (140 x 140 each): steps of 3+ 118 -> 32, of 2+ 2511 -> 2516, walls 147 -> 119; three of them got one or two steps of 3 they
+  didn't have. Standard areas the same to the block (547 / 0 / 1092): none is that steep. A `STEEPEST` of 1.2-1.4 was no better.
+  Left: 26 of the 32 are at four spots no setting changes: 42 (23569,11263), 8675309 (37957,61445), (42156,57643), (46818,56424). At the first a river is
+  held level (561.5) up to a hillside edge and drops 24 blocks over 7; the others were not traced. Not seen in game.
+- 2026-12-29 the 11 dry walls at seed 42 (16392,4510) (G1.5.5.37) are gone since batch 51; no code change. In batch 50 three streams met there within
+  30 blocks on a region border, one a stub of a single cell lying flat 20 blocks below the others, and their banks met in walls. The western stream runs
+  elsewhere now. The cause is not mended, so it can turn up at another border. `SteepStreamTest` watches the spot.
+- 2026-12-29 `LakeBankTest.noDryWallBesideLake` (G5.4.31) has a strong lake again, seed 8675309 (46832..47184, 55152..55376), and counts the faces without
+  the rule as well (`ColumnSampler.rimBank`), so it fails when its lake no longer shows anything. `LakeWallSearch` finds such lakes: of 685 places
+  in 23 regions the rule acts at 6, and only 5, all along this one lake, have 5 or more faces without it.
 - 2026-12-29 Terrain batch 51: a ledge at a fall counts only when rock standing on the ground holds it (`ColumnSampler.ledgeHeld`); on a steep hillside a pillar of three blocks hung in the air (seed 42 (943,8093)). Rock lips right beside a stream stay a block lower (`Overhangs.grow`). Known: a stream 3 wide falls 3 a block over 5 columns at seed 8675309 (3179,7345), where the ground drops faster than `Rivers.MAX_CUT` can even out.
 - 2026-12-28 plan rivers keep their planned bends and run on through pockets under sea level and the last sand before the sea; `DamScan` leaves out strips beside floodplain ponds (G1.5.5.2.5, feat branch for terrain batch 51). Not seen in game
 - 2026-12-28 nine drawing rules taken out of `ColumnSampler`, lake cells read once per column, small relief keeps off lake shores (G1.5.5.4, G1.9.17, feat/lake-drawing; river scan with small relief: steps of 2+ 241 -> 241, of 3+ 0, water above banks 0, walls 5,650 -> 5,644). Not seen in game

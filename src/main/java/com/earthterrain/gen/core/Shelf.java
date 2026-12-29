@@ -27,6 +27,9 @@ public final class Shelf {
     /** The glaciers that cut a fjord cut on through the shelf: none this close to one (blocks), all of it from the second number on. */
     private static final double TROUGH_LO = 50, TROUGH_HI = 290;
 
+    /** A trough reaches this many cells in from the coast before erosion; land that sank nearer to it only slid off into deep water. 0: all counts. */
+    static int INLAND = 2;
+
     /** Depth at {@code t} shelf widths from the shore. */
     static double depth(double t) {
         return t <= 1 ? 2 + (EDGE - 2) * Math.cbrt(t * t) : EDGE + (FOOT - EDGE) * Grid.smoothstep(1, 1 + 2 * SLOPE, t);
@@ -48,11 +51,10 @@ public final class Shelf {
         List<Volcanoes.Volcano> islands = wn.volcanoes.in(m.originX - BEYOND, m.originZ - BEYOND, m.originX + n * cs + BEYOND, m.originZ + n * cs + BEYOND)
                 .stream().filter(Volcanoes.Volcano::sea).toList();
         // The coast before erosion, the same for every region that sees it, and the finished one, which neighbours only share close by.
-        int[] old = new int[e * e], shore = new int[n * n], trough = new int[n * n];
+        int[] old = new int[e * e], shore = new int[n * n], trough = troughs(m, islands);
         double[] oldWidth = new double[e * e], width = new double[n * n];
         Arrays.fill(old, -1);
         Arrays.fill(shore, -1);
-        Arrays.fill(trough, -1);
         Helpers.rows(e, j -> {
             RockField own = null; // most rows of an inland region need none
             for (int i = 0, c = j * e; i < e; i++, c++) if (coast(g, e, i, j)) {
@@ -65,7 +67,6 @@ public final class Shelf {
             RockField own = null;
             for (int i = 0, c = j * n; i < n; i++, c++) {
                 int x = m.originX + i * cs + cs / 2, z = m.originZ + j * cs + cs / 2;
-                if (m.height[c] < -10 && m.preHeight[c] > 2 && !onIsland(islands, x, z)) trough[c] = c; // an island's valleys sank instead
                 if (!coast(m.height, n, i, j)) continue;
                 if (own == null && rf != null) own = new RockField(wn);
                 shore[c] = c;
@@ -97,6 +98,43 @@ public final class Shelf {
             }
         });
         m.bare = bare; // the slope stays that of the bare floor too: cliffs at the shore are drawn from it
+    }
+
+    /** The cells (each its own index, else -1) of troughs that glaciers cut below the sea: sunk land that reaches in from the old coast, down to its mouth. */
+    static int[] troughs(RegionMaps m, List<Volcanoes.Volcano> islands) {
+        int n = m.n, cs = m.cellSize, top = 0;
+        int[] of = new int[n * n], from = new int[n * n];
+        Arrays.fill(of, -1);
+        for (int c = 0; c < of.length; c++) {
+            if (!sunk(m, c) || !inland(m, c)) continue;
+            if (onIsland(islands, m.originX + c % n * cs + cs / 2, m.originZ + c / n * cs + cs / 2)) continue; // an island's valleys sank instead
+            of[c] = c;
+            from[top++] = c;
+        }
+        // On to the mouth, no further than that can be: so neighbour regions find the same.
+        for (int step = 0, a = 0; step < INLAND + 1; step++) for (int end = top; a < end; a++) {
+            int c = from[a], i = c % n, j = c / n;
+            for (int v = Math.max(0, j - 1); v <= Math.min(n - 1, j + 1); v++) for (int u = Math.max(0, i - 1); u <= Math.min(n - 1, i + 1); u++) {
+                int q = v * n + u;
+                if (of[q] >= 0 || !sunk(m, q)) continue;
+                of[q] = q;
+                from[top++] = q;
+            }
+        }
+        return of;
+    }
+
+    /** Land before erosion, deep under water now. */
+    private static boolean sunk(RegionMaps m, int c) {
+        return m.height[c] < -10 && m.preHeight[c] > 2;
+    }
+
+    /** No sea before erosion within {@link #INLAND} cells. */
+    private static boolean inland(RegionMaps m, int c) {
+        int n = m.n, i = c % n, j = c / n, r = INLAND - 1;
+        for (int v = Math.max(0, j - r); v <= Math.min(n - 1, j + r); v++) for (int u = Math.max(0, i - r); u <= Math.min(n - 1, i + r); u++)
+            if (m.preHeight[v * n + u] <= 0) return false;
+        return true;
     }
 
     /** Sea floor deep enough for the shelf to lift. */
