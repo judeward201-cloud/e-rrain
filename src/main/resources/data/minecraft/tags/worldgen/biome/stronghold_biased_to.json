@@ -1,0 +1,12 @@
+{
+  "replace": false,
+  "values": [
+    "earth_terrain:alpine_tundra",
+    "earth_terrain:boreal_bog",
+    "earth_terrain:cloud_forest",
+    "earth_terrain:cold_steppe",
+    "earth_terrain:floodplain_forest",
+    "earth_terrain:mediterranean_scrub",
+    "earth_terrain:temperate_rainforest"
+  ]
+}

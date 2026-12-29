@@ -1,0 +1,8 @@
+modLoader="lowcodefml"
+loaderVersion="[1,)"
+license="MIT"
+[[mods]]
+modId="oretest"
+version="1.0"
+displayName="E-rrain ore test"
+description="Test only. Adds ancient debris to the Overworld the way an ore mod does: a placed feature added by a biome modifier."

@@ -1,0 +1,11 @@
+{
+    "vertex": "earth_terrain:clouds_onto_screen",
+    "fragment": "earth_terrain:clouds_onto_screen",
+    "samplers": [
+        { "name": "CloudColor" },
+        { "name": "CloudDepth" }
+    ],
+    "uniforms": [
+        { "name": "GameDepth", "type": "float", "count": 2, "values": [ 0.0, 0.0 ] }
+    ]
+}

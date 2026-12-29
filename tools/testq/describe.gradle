@@ -1,0 +1,36 @@
+// Init script of tools/testq.py: compiles, then writes down exactly what a task would run, so the scheduler can run it itself.
+// gradlew --init-script tools/testq/describe.gradle --no-configuration-cache testqDescribe -PtestqTasks=testAll -PtestqOut=<file>
+// Being an init script, it also works in branches whose build.gradle knows nothing about the scheduler.
+import groovy.json.JsonOutput
+
+gradle.rootProject { p ->
+    p.afterEvaluate {
+        if (!p.hasProperty('testqTasks')) return
+        def tasks = p.property('testqTasks').split(',').collect { p.tasks.getByName(it) }
+        def out = new File(p.property('testqOut'))
+        p.tasks.register('testqDescribe') {
+            tasks.each { t -> dependsOn t.classpath; if (t instanceof Test) dependsOn t.testClassesDirs }
+            doLast {
+                def list = tasks.collect { t ->
+                    def java = t.javaLauncher.present ? t.javaLauncher.get().executablePath.asFile : new File(t.executable)
+                    def d = [task: t.name, java: java.absolutePath, jvmArgs: t.allJvmArgs.collect { it.toString() }, workingDir: t.workingDir.absolutePath,
+                             classpath: t.classpath.files.collect { it.absolutePath }]
+                    if (t instanceof Test) {
+                        def o = t.options
+                        if (!(o instanceof org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions)) throw new GradleException("testq: ${t.name} does not use the JUnit platform")
+                        // Settings the scheduler does not copy: better stop than run something else than Gradle would.
+                        def unknown = [forkEvery: t.forkEvery, includes: t.includes, excludes: t.excludes, includeEngines: o.includeEngines,
+                                       excludeEngines: o.excludeEngines].findAll { k, v -> v }
+                        if (unknown) throw new GradleException("testq: ${t.name} uses settings the scheduler does not know: ${unknown}")
+                        d += [kind: 'test', testDirs: t.testClassesDirs.files.collect { it.absolutePath }, includeTags: o.includeTags as List, excludeTags: o.excludeTags as List,
+                              include: t.filter.includePatterns as List, exclude: t.filter.excludePatterns as List]
+                    } else {
+                        d += [kind: 'tool', mainClass: t.mainClass.get(), args: t.args ?: []]
+                    }
+                    d
+                }
+                out.setText(JsonOutput.toJson(list), 'UTF-8')
+            }
+        }
+    }
+}

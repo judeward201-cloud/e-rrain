@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "earth_terrain:block/thermometer"
+    },
+    "facing=east": {
+      "model": "earth_terrain:block/thermometer",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "earth_terrain:block/thermometer",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "earth_terrain:block/thermometer",
+      "y": 270
+    }
+  }
+}

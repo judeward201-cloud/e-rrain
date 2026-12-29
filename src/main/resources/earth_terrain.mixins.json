@@ -1,0 +1,32 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "package": "com.earthterrain.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "BlockFluidFaceMixin",
+    "BlockItemMixin",
+    "BoatMixin",
+    "CreateContraptionMixin",
+    "CreateSchematicMixin",
+    "DaylightDetectorBlockMixin",
+    "FallingBlockEntityMixin",
+    "FireBlockMixin",
+    "JigsawStructureMixin",
+    "LevelChunkMixin",
+    "LevelMixin",
+    "MobMixin",
+    "MonsterMixin",
+    "MonumentBuildingMixin",
+    "OceanMonumentStructureMixin",
+    "PhantomSpawnerMixin",
+    "PistonBaseBlockMixin",
+    "SableAssemblyMixin",
+    "ServerLevelMixin",
+    "SpreadingSnowyDirtBlockMixin",
+    "StructureMixin",
+    "WeatherCheckMixin",
+    "WorldGenRegionMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

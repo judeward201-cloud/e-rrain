@@ -1,0 +1,95 @@
+{
+ "_about": "Biome check rules for E-rrain (G1.4.8). See 'How to check biomes.md'. Units: t = RegionMaps.temp 0..1 (C = t*50-15); r = calibrated rain 0..1 (rough annual mm ~ 2800 * r^1.5, quantile-matched, not a model unit); blocks = metres; cell = 32 blocks. Severity: error = must never happen; warn = report with a point, a few per seed are tolerated.",
+ "units": {"temp_to_C": "C = t*50 - 15", "rain_to_mm_rough": "mm = 2800 * r^1.5", "cell_blocks": 32},
+ "bins": {
+  "temp": [{"bin": 0, "t_max": 0.20, "C_max": -5}, {"bin": 1, "t_max": 0.38, "C_max": 4}, {"bin": 2, "t_max": 0.58, "C_max": 14}, {"bin": 3, "t_max": 0.72, "C_max": 21}, {"bin": 4, "t_max": 1.0, "C_max": 35}],
+  "rain": [{"bin": 0, "r_max": 0.18, "mm_max": 210}, {"bin": 1, "r_max": 0.33, "mm_max": 530}, {"bin": 2, "r_max": 0.50, "mm_max": 990}, {"bin": 3, "r_max": 0.70, "mm_max": 1640}, {"bin": 4, "r_max": 1.0, "mm_max": 2800}]
+ },
+ "groups": {
+  "polar_alpine": ["snowy_plains", "snowy_slopes", "frozen_peaks", "jagged_peaks", "alpine_tundra", "frozen_ocean"],
+  "boreal": ["snowy_taiga", "taiga", "grove", "boreal_bog", "cold_steppe"],
+  "temperate": ["plains", "forest", "birch_forest", "dark_forest", "meadow", "windswept_hills", "windswept_forest", "temperate_rainforest", "floodplain_forest", "swamp", "stony_peaks"],
+  "warm_dry": ["desert", "badlands", "savanna", "mediterranean_scrub"],
+  "tropical_wet": ["jungle", "sparse_jungle", "mangrove_swamp", "cloud_forest"],
+  "azonal": ["river", "frozen_river", "beach", "stony_shore", "salt_marsh", "ocean", "deep_ocean", "cold_ocean", "deep_cold_ocean", "warm_ocean", "kelp_shelf", "coral_shelf"]
+ },
+ "climate_ranges": {
+  "_note": "Where each land biome belongs. t and r are the cell's blurred climate. 'real' = typical real range. Outside 'allowed' by more than 0.05 in t or r = warn; outside 'hard' = error.",
+  "snowy_plains":        {"t": [0.0, 0.24], "r": [0.0, 0.40], "hard_t_max": 0.30, "real": "tundra / polar, MAT < -5 C, < 400 mm"},
+  "snowy_taiga":         {"t": [0.0, 0.24], "r": [0.30, 1.0], "hard_t_max": 0.30, "real": "cold boreal, MAT -10..-3 C, 300-800 mm"},
+  "taiga":               {"t": [0.18, 0.40], "r": [0.30, 1.0], "hard_t_max": 0.50, "real": "boreal forest, MAT -5..5 C, 400-1200 mm"},
+  "cold_steppe":         {"t": [0.18, 0.40], "r": [0.0, 0.35], "hard_t_max": 0.50, "real": "BSk/BWk cold steppe, MAT -5..8 C, 150-450 mm"},
+  "boreal_bog":          {"t": [0.18, 0.40], "r": [0.48, 1.0], "hard_t_max": 0.50, "real": "flat wet boreal (W Siberia, Hudson Bay), MAT -5..3 C, > 450 mm, slope < 2 m/km"},
+  "plains":              {"t": [0.18, 0.60], "r": [0.0, 0.35], "hard_t_max": 0.75, "real": "temperate grassland/steppe, MAT 0..15 C, 250-600 mm"},
+  "forest":              {"t": [0.36, 0.74], "r": [0.31, 0.72], "real": "temperate deciduous / mixed, MAT 4..20 C, 500-1500 mm"},
+  "birch_forest":        {"t": [0.36, 0.60], "r": [0.48, 0.72], "real": "cool mixed / hemiboreal, MAT 2..10 C, 600-1200 mm"},
+  "dark_forest":         {"t": [0.36, 0.60], "r": [0.68, 1.0], "real": "wet temperate broadleaf, MAT 6..14 C, 1200-2500 mm"},
+  "temperate_rainforest":{"t": [0.18, 0.60], "r": [0.68, 1.0], "coast_max_blocks": 3000, "real": "Pacific NW, S Chile, W Norway, NZ: MAT 4..14 C, > 1400 mm, within ~100 km of the sea (game: 3000 blocks)"},
+  "floodplain_forest":   {"t": [0.36, 1.0], "r": [0.31, 1.0], "near_water_max_blocks": 96, "real": "riparian forest, any climate warm enough for trees, on a flood plain"},
+  "mediterranean_scrub": {"t": [0.56, 0.68], "r": [0.15, 0.35], "real": "Csa/Csb: MAT 12..19 C, 300-700 mm, dry summer"},
+  "desert":              {"t": [0.56, 1.0], "r": [0.0, 0.20], "hard_t_min": 0.30, "hard_r_max": 0.33, "real": "BWh, MAT > 18 C (cold deserts > 5 C here), < 250 mm"},
+  "badlands":            {"t": [0.56, 1.0], "r": [0.0, 0.22], "hard_t_min": 0.30, "hard_r_max": 0.33, "min_height": 250, "real": "dry dissected uplands (Colorado Plateau, Dakota badlands): < 400 mm, bare soft rock"},
+  "savanna":             {"t": [0.56, 1.0], "r": [0.15, 0.52], "hard_t_min": 0.30, "real": "Aw/BSh, MAT > 18 C, 400-1200 mm with a long dry season"},
+  "sparse_jungle":       {"t": [0.56, 1.0], "r": [0.48, 1.0], "hard_t_min": 0.45, "real": "seasonal tropical / monsoon forest, MAT > 20 C, 1000-2000 mm"},
+  "jungle":              {"t": [0.70, 1.0], "r": [0.68, 1.0], "hard_t_min": 0.55, "real": "Af tropical rainforest, MAT > 22 C, > 1800 mm, no dry month"},
+  "cloud_forest":        {"t": [0.56, 1.0], "r": [0.68, 1.0], "height": [250, 3000], "real": "tropical montane forest, 1000-3500 m real (game > 250), persistent cloud"},
+  "swamp":               {"t": [0.36, 0.72], "r": [0.45, 1.0], "max_height": 40, "real": "temperate wetland on flat low ground"},
+  "mangrove_swamp":      {"t": [0.70, 1.0], "r": [0.45, 1.0], "max_height": 40, "real": "tropical tidal coast, coldest month > ~15 C, between ~30 N and 30 S"},
+  "salt_marsh":          {"t": [0.38, 0.80], "max_height": 4, "real": "temperate tidal flats; replaced by mangrove in the tropics"},
+  "meadow":              {"t": [0.20, 0.40], "min_height": 300, "real": "subalpine/alpine meadow, just above or around the treeline"},
+  "alpine_tundra":       {"t": [0.15, 0.35], "min_height": 300, "real": "above the treeline, below permanent snow"},
+  "grove":               {"t": [0.15, 0.30], "r": [0.35, 1.0], "min_height": 200, "real": "subalpine snowy spruce, just below the treeline"},
+  "snowy_slopes":        {"t": [0.0, 0.30], "min_height": 200, "real": "seasonal / permanent snow on mountain slopes"},
+  "frozen_peaks":        {"t": [0.0, 0.18], "min_height": 300, "real": "above the snow line"},
+  "jagged_peaks":        {"t": [0.0, 0.18], "min_height": 300, "real": "above the snow line, steep"},
+  "stony_peaks":         {"t": [0.15, 1.0], "min_height": 150, "real": "bare steep rock below or without permanent snow"},
+  "windswept_hills":     {"t": [0.20, 0.60], "min_height": 150, "real": "exposed upland grass and rock"},
+  "windswept_forest":    {"t": [0.20, 0.70], "r": [0.33, 1.0], "min_height": 150, "real": "exposed upland forest"}
+ },
+ "never_touch": {
+  "_note": "Pairs that must never share a cell edge or corner (error). Real-world reason in 'How to check biomes.md'. A group name means every biome in it.",
+  "pairs": [
+   ["warm_dry", "polar_alpine"], ["warm_dry", "boreal"], ["tropical_wet", "polar_alpine"], ["tropical_wet", "boreal"],
+   ["desert", "jungle"], ["desert", "dark_forest"], ["desert", "temperate_rainforest"], ["desert", "swamp"], ["desert", "mangrove_swamp"], ["desert", "cloud_forest"],
+   ["badlands", "jungle"], ["badlands", "temperate_rainforest"], ["badlands", "swamp"], ["badlands", "dark_forest"],
+   ["jungle", "plains"], ["jungle", "birch_forest"], ["jungle", "meadow"],
+   ["temperate_rainforest", "savanna"], ["mangrove_swamp", "salt_marsh"]
+  ],
+  "exceptions": ["river, lake and ocean biomes may border anything; a river through a desert (Nile) is normal", "stony_peaks may border any land biome", "floodplain_forest may border desert or savanna only along a river (gallery forest)"]
+ },
+ "min_separation_blocks": {
+  "_note": "Shortest horizontal distance between two biomes, with an in-between biome filling the gap. Real = narrowest found on Earth (steep mountains); game = what a check enforces (warn below, error below half).",
+  "desert|taiga":        {"real_m": 15000, "game": 1024, "via": "savanna/plains/forest or windswept, then taiga", "example": "Santa Catalina Mts, Arizona: Sonoran desert to spruce-fir in ~15-20 km horizontal, 2,000 m up"},
+  "badlands|taiga":      {"real_m": 10000, "game": 768, "via": "plains/windswept_forest", "example": "Colorado Plateau: canyon floor to spruce on the rims ~10-30 km"},
+  "desert|snowy_*":      {"real_m": 20000, "game": 1536, "via": "steppe/plains, alpine_tundra", "example": "Atacama to Andean snow: 50-100 km; Death Valley to Telescope Peak snow ~25 km"},
+  "jungle|snowy_*":      {"real_m": 30000, "game": 2048, "via": "cloud_forest, forest, grove/meadow, alpine_tundra", "example": "Ecuador east Andes: lowland rainforest to glacier ~50-80 km"},
+  "jungle|desert":       {"real_m": 50000, "game": 1024, "via": "savanna, sparse_jungle", "example": "rain shadows: Andes east vs west of crest ~50-100 km"},
+  "savanna|taiga":       {"real_m": 20000, "game": 768, "via": "forest/plains"}
+ },
+ "transition_width_blocks": {
+  "_note": "How wide a real change between biomes is. Game check: a lowland change between climate classes two steps apart needs at least 'game_min' of the middle class. 'from'/'to' = the two sides, measured as the room between them (treeline: the meadow/tundra belt); 'belt' = biomes that must stay near water. *_lowland rules only count ground up to lowland_max_y.",
+  "lowland_max_y": 150,
+  "forest_to_steppe_lowland":   {"from": ["birch_forest", "dark_forest"], "to": ["plains"], "real_km": [100, 500], "game_min": 256, "example": "European Russia / W Siberia forest-steppe belt; US prairie-forest border ~100-300 km"},
+  "steppe_to_desert_lowland":   {"from": ["forest", "birch_forest", "dark_forest"], "to": ["desert", "badlands"], "real_km": [100, 400], "game_min": 256, "example": "Kazakhstan steppe -> semi-desert -> desert; Sahel 300-500 km"},
+  "boreal_to_tundra_lowland":   {"from": ["taiga"], "to": ["snowy_plains"], "real_km": [50, 300], "game_min": 128, "example": "forest-tundra belt in Canada and Siberia"},
+  "rainforest_to_savanna":      {"from": ["jungle"], "to": ["savanna"], "real_km": [20, 200], "game_min": 128, "example": "Congo / Amazon forest-savanna mosaic"},
+  "treeline_mountain":          {"from": ["taiga", "snowy_taiga", "grove"], "to": ["snowy_slopes"], "real_vertical_m": [100, 300], "real_horizontal_km": [0.3, 3], "game_min": 32},
+  "coast_belt":                 {"belt": ["beach", "salt_marsh"], "real_m": [20, 2000], "game_max": 48, "note": "beach/dune/salt marsh belt; ours is 48 blocks from the sea and below y+25"},
+  "river_corridor":             {"belt": ["floodplain_forest"], "real_m": [100, 20000], "game_floodplain_max": 96, "note": "floodplain forest within 96 blocks of water"}
+ },
+ "patch_size": {
+  "_note": "Connected cells of one biome (edge-connected). Real biome units are 10s-1000s of km across; the game world is ~1:1 so most patches can't be that big. Thresholds below are what looks like a stray in game.",
+  "zonal": {"biomes": ["snowy_plains", "snowy_taiga", "taiga", "cold_steppe", "plains", "forest", "birch_forest", "dark_forest", "desert", "badlands", "savanna", "sparse_jungle", "jungle", "mediterranean_scrub", "temperate_rainforest"], "warn_below_km2": 0.25, "error_below_km2": 0.05, "warn_below_cells": 244, "error_below_cells": 49},
+  "azonal_or_belt": {"biomes": ["floodplain_forest", "swamp", "mangrove_swamp", "boreal_bog", "salt_marsh", "meadow", "grove", "alpine_tundra", "cloud_forest", "windswept_hills", "windswept_forest", "snowy_slopes"], "warn_below_km2": 0.02, "error_below_km2": 0.008, "warn_below_cells": 20, "error_below_cells": 8},
+  "ignored": ["river", "frozen_river", "beach", "stony_shore", "ocean", "deep_ocean", "cold_ocean", "deep_cold_ocean", "warm_ocean", "frozen_ocean", "kelp_shelf", "coral_shelf", "stony_peaks", "jagged_peaks", "frozen_peaks"],
+  "share_groups": {"desert": ["desert"], "jungle_all": ["jungle", "sparse_jungle", "cloud_forest"], "snowy_all": ["snowy_*", "frozen_peaks", "jagged_peaks"], "taiga_all": ["taiga", "snowy_taiga", "grove", "boreal_bog"], "temperate_forest_all": ["forest", "birch_forest", "dark_forest", "temperate_rainforest", "floodplain_forest", "windswept_forest"], "grassland_steppe_savanna": ["plains", "cold_steppe", "savanna"]},
+  "share_targets_land_pct": {"desert": [2, 12], "jungle_all": [3, 15], "snowy_all": [5, 25], "taiga_all": [8, 25], "temperate_forest_all": [15, 40], "grassland_steppe_savanna": [15, 35], "_real_earth_ice_free_land": "desert+xeric ~19%, tropical forest ~14%, boreal ~11%, temperate forest ~8%, grassland/savanna ~25%, tundra ~8% (Olson et al. 2001 ecoregion areas, rounded)"}
+ },
+ "lines": {
+  "treeline_m_by_lat": {"0": [3500, 4000], "20": [3500, 4200], "30": [3500, 4400], "45": [1800, 2300], "55": [900, 1400], "60": [600, 1100], "65": [300, 800], "70": [0, 400]},
+  "snowline_m_by_lat": {"0": [4700, 5100], "20": [5000, 6000], "30": [4500, 6000], "45": [2700, 3200], "55": [1500, 2200], "60": [1200, 1800], "70": [600, 1000], "80": [0, 600]},
+  "lapse_C_per_km": 6.5,
+  "treeline_growing_season_mean_C": 6.4,
+  "game": {"snow_rule": "snowy biome only where t < 0.30 or height puts it there; never where t > 0.45 below y140 (BiomeAudit warmSnow)", "tree_rule": "no forest biome with t < 0.15"}
+ }
+}

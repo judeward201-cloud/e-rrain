@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "earth_terrain:alpine_tundra",
+    "earth_terrain:cold_steppe",
+    "earth_terrain:floodplain_forest",
+    "earth_terrain:salt_marsh"
+  ]
+}

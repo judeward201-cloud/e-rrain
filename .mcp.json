@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "testgame": {
+      "type": "stdio",
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "mcpfabric-mcp-server"],
+      "env": {
+        "MCPFABRIC_DISCOVERY": "${LOCALAPPDATA}\\earth-terrain-test\\home\\.mcpfabric\\bridge.json",
+        "MCPFABRIC_MULTI_CLIENT": "1",
+        "MCPFABRIC_DATA_DIR": "${LOCALAPPDATA}\\earth-terrain-test\\agent"
+      }
+    }
+  }
+}

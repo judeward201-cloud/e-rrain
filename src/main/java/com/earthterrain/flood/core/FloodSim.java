@@ -1,0 +1,322 @@
+package com.earthterrain.flood.core;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Flood water flowing over given ground: depth and speed on a grid of square cells, in tiles that are made when water reaches them, sleep
+ * when nothing moves and go away when they are dry. Plain Java, no Minecraft; how it works and why: vault "Floods".
+ *
+ * <p>Water is counted in whole {@link #UNIT}s, so none is ever made or lost: {@link #volume} is always {@link #added} - {@link #removed}.
+ * The same calls give the same water on every run, machine and number of threads.
+ *
+ * <p>Not thread-safe: one thread at a time. Coordinates are cells, not blocks.
+ */
+public final class FloodSim {
+    /** Cells along a tile's side. */
+    public static final int TILE = 64;
+    /** Blocks per unit of height. Heights from -2048 to 2047 fit. */
+    public static final double UNIT = 1.0 / (1 << 19);
+    /** Water this thin (0.004 blocks) stays where it is until it dries up. */
+    static final int FILM = units(0.004);
+    /** A tile rests when no flow is over both of these (blocks a second; depth of a cell per step) for {@link #REST_STEPS} steps. */
+    static final float STILL_SPEED = 0.02f;
+    static final int STILL_MOVE = units(0.0002);
+    static final int REST_STEPS = 20;
+    /** A sleeping tile wakes when the water beside it stands this much higher or lower. */
+    static final int WAKE = units(0.01);
+    private static final ThreadLocal<FloodStep> WORK = ThreadLocal.withInitial(FloodStep::new);
+
+    private final FloodGround ground;
+    private final float cell, manning;
+    private final int maxTiles;
+    private final Map<Long, FloodTile> tiles = new HashMap<>();
+    private final float[] heights = new float[FloodTile.CELLS];
+    private boolean parallel, full;
+    private float lastDt;
+    private long added, removed;
+
+    /**
+     * @param cell     blocks along a cell's side
+     * @param manning  roughness of the ground (Manning's n: 0.03 a clean river, 0.05 grass, 0.1 woods)
+     * @param maxTiles most tiles at a time; past that the edge of what is there is a wall ({@link #full})
+     */
+    public FloodSim(FloodGround ground, double cell, double manning, int maxTiles) {
+        this.ground = ground;
+        this.cell = (float) cell;
+        this.manning = (float) manning;
+        this.maxTiles = maxTiles;
+    }
+
+    /** Works out the tiles on several threads (the common pool); the result stays the same. */
+    public void setParallel(boolean on) {
+        parallel = on;
+    }
+
+    /** The largest step (seconds) at which no wave is slowed yet, for the water there is now; infinite when all sleeps. */
+    public double safeStep() {
+        double most = 0;
+        for (FloodTile t : tiles.values()) if (t.awake()) most = Math.max(most, t.fastest + Math.sqrt(2.5 * 9.81 * t.deepest * UNIT));
+        return cell / most;
+    }
+
+    /**
+     * Moves the water on by this many seconds in as many steps as it needs: safe ones, but none shorter than smallest and none longer
+     * than largest. Returns the number of steps.
+     */
+    public int advance(double seconds, double smallest, double largest) {
+        int n = 0;
+        for (double left = seconds; left > 1e-9; n++) {
+            double dt = Math.max(smallest, Math.min(largest, safeStep()));
+            dt = left / Math.ceil(left / dt - 1e-9);
+            step(dt);
+            left -= dt;
+        }
+        return n;
+    }
+
+    /**
+     * Moves the water on by dt seconds, in one step. Any size stays calm: waves over 0.63 cells a step (less in fast water) are slowed to
+     * that. But a step far over {@link #safeStep} holds back deep rivers and lets fast water climb too high: floods use {@link #advance}.
+     */
+    public void step(double dt) {
+        if (!(dt > 0)) throw new IllegalArgumentException("step of " + dt + " s");
+        List<FloodTile> run = new ArrayList<>();
+        for (FloodTile t : tiles.values()) if (t.awake()) run.add(t);
+        for (FloodTile t : run) openEdges(t);
+        run.clear();
+        for (FloodTile t : tiles.values()) if (t.awake()) run.add(t);
+        float d = (float) dt, last = lastDt == 0 ? d : lastDt;
+        (parallel ? run.parallelStream() : run.stream()).forEach(t -> WORK.get().run(around(t), d, last, cell, manning));
+        lastDt = d;
+        for (FloodTile t : run) {
+            t.swap();
+            keepLevels(t);
+            t.quiet = t.moved ? 0 : t.quiet + 1;
+        }
+        for (FloodTile t : run) if (t.quiet >= REST_STEPS) t.sleep();
+        for (FloodTile t : run) if (!t.awake() && !t.wet && t.held == null && !nextToAwake(t)) tiles.remove(key(t.tx, t.tz));
+    }
+
+    /** Makes or wakes the neighbours the water at the tile's edges is about to run into. */
+    private void openEdges(FloodTile t) {
+        for (int side = 0; side < 4; side++) {
+            int dx = side == 0 ? -1 : side == 1 ? 1 : 0, dz = side == 2 ? -1 : side == 3 ? 1 : 0;
+            FloodTile o = tiles.get(key(t.tx + dx, t.tz + dz));
+            if (o != null && o.awake()) continue;
+            for (int n = 0; n < TILE; n++) {
+                int k = dx != 0 ? n * TILE + (dx < 0 ? 0 : TILE - 1) : (dz < 0 ? 0 : TILE - 1) * TILE + n;
+                if (o == null) {
+                    if (t.water[k] <= FILM) continue;
+                    o = make(t.tx + dx, t.tz + dz);
+                    if (o == null) break;
+                }
+                int q = k - dx * (TILE - 1) - dz * (TILE - 1) * TILE;
+                int sill = Math.max(t.ground[k], o.ground[q]), a = t.ground[k] + t.water[k], b = o.ground[q] + o.water[q];
+                if (Math.max(a, b) - sill > FILM && Math.abs(Math.max(a, sill) - Math.max(b, sill)) > WAKE) {
+                    o.wake();
+                    break;
+                }
+            }
+        }
+    }
+
+    private FloodTile[] around(FloodTile t) {
+        FloodTile[] near = new FloodTile[9];
+        for (int b = 0; b < 9; b++) {
+            FloodTile o = tiles.get(key(t.tx + b % 3 - 1, t.tz + b / 3 - 1));
+            near[b] = o != null && o.awake() ? o : null;
+        }
+        return near;
+    }
+
+    private boolean nextToAwake(FloodTile t) {
+        for (FloodTile o : around(t)) if (o != null) return true;
+        return false;
+    }
+
+    private void keepLevels(FloodTile t) {
+        if (t.held == null) return;
+        for (int k = 0; k < FloodTile.CELLS; k++) {
+            if (t.held[k] != FloodTile.FREE) setWater(t, k, Math.max(0, t.held[k] - t.ground[k]));
+        }
+    }
+
+    private void setWater(FloodTile t, int k, int to) {
+        int d = to - t.water[k];
+        if (d > 0) added += d; else removed -= d;
+        t.water[k] = to;
+        if (to > 0) t.wet = true;
+        t.deepest = Math.max(t.deepest, to);
+    }
+
+    private static long key(int tx, int tz) {
+        return (long) tx << 32 | tz & 0xffffffffL;
+    }
+
+    private static int units(double blocks) {
+        return Math.toIntExact(Math.round(blocks / UNIT));
+    }
+
+    private static int inTile(int x, int z) {
+        return Math.floorMod(z, TILE) * TILE + Math.floorMod(x, TILE);
+    }
+
+    private FloodTile find(int x, int z) {
+        return tiles.get(key(Math.floorDiv(x, TILE), Math.floorDiv(z, TILE)));
+    }
+
+    /** The tile, made if it is not there; null when the ground is not known yet or there are too many tiles. */
+    private FloodTile make(int tx, int tz) {
+        FloodTile t = tiles.get(key(tx, tz));
+        if (t != null) return t;
+        full = tiles.size() >= maxTiles;
+        if (full || !ground.fill(tx, tz, heights)) return null;
+        t = new FloodTile(tx, tz);
+        for (int k = 0; k < FloodTile.CELLS; k++) t.ground[k] = units(checked(heights[k]));
+        tiles.put(key(tx, tz), t);
+        return t;
+    }
+
+    private static double checked(double height) {
+        if (!(height >= -2047 && height <= 2047)) throw new IllegalArgumentException("height " + height);
+        return height;
+    }
+
+    /** Pours water (blocks³) into a cell. Returns what went in: all of it, or 0 where there is no room for another tile or no ground yet. */
+    public double add(int x, int z, double volume) {
+        int d = units(volume / (cell * cell));
+        if (d <= 0) return 0;
+        FloodTile t = make(Math.floorDiv(x, TILE), Math.floorDiv(z, TILE));
+        if (t == null) return 0;
+        int k = inTile(x, z);
+        setWater(t, k, Math.addExact(t.water[k], d));
+        t.wake();
+        return d * UNIT * cell * cell;
+    }
+
+    /** Takes up to this much water (blocks³) out of a cell (drains, pumps). Returns what came out. */
+    public double remove(int x, int z, double volume) {
+        FloodTile t = find(x, z);
+        if (t == null) return 0;
+        int k = inTile(x, z), d = Math.min(units(volume / (cell * cell)), t.water[k]);
+        if (d <= 0) return 0;
+        setWater(t, k, t.water[k] - d);
+        t.wake();
+        return d * UNIT * cell * cell;
+    }
+
+    /** Holds the water in a cell at a level from now on: the sea takes what comes and, in a storm surge, gives what is missing. */
+    public boolean hold(int x, int z, double level) {
+        FloodTile t = make(Math.floorDiv(x, TILE), Math.floorDiv(z, TILE));
+        if (t == null) return false;
+        int k = inTile(x, z), to = units(checked(level));
+        if (t.held != null && t.held[k] == to) return true;
+        t.hold(k, to);
+        setWater(t, k, Math.max(0, to - t.ground[k]));
+        t.wake();
+        return true;
+    }
+
+    /** New ground height of a cell (a wall built or broken). Its water stays, on top. No-op where there is no tile: the ground is read later. */
+    public void setGround(int x, int z, double height) {
+        FloodTile t = find(x, z);
+        if (t == null) return;
+        int k = inTile(x, z), to = units(checked(height));
+        if (t.ground[k] == to) return;
+        t.ground[k] = to;
+        t.wake(); // the next step wakes the tiles beside it if their water now stands higher or lower
+    }
+
+    /** Dries every cell by this depth (blocks): soaking away and evaporation, also where the water sleeps. Held cells stay. */
+    public void soak(double depth) {
+        int d = units(depth);
+        if (d <= 0) return;
+        for (var it = tiles.values().iterator(); it.hasNext(); ) {
+            FloodTile t = it.next();
+            boolean wet = false;
+            for (int k = 0; k < FloodTile.CELLS; k++) {
+                int w = t.water[k];
+                if (w == 0) continue;
+                if (t.held == null || t.held[k] == FloodTile.FREE) setWater(t, k, w = Math.max(0, w - d));
+                wet |= w != 0;
+            }
+            t.wet = wet;
+            if (!wet && !t.awake() && t.held == null) it.remove();
+        }
+    }
+
+    /** Water depth in a cell, blocks. */
+    public double depth(int x, int z) {
+        FloodTile t = find(x, z);
+        return t == null ? 0 : t.water[inTile(x, z)] * UNIT;
+    }
+
+    /** Height of the water's surface, or of the ground where it is dry; NaN where no water has come near. */
+    public double level(int x, int z) {
+        FloodTile t = find(x, z);
+        if (t == null) return Double.NaN;
+        int k = inTile(x, z);
+        return ((long) t.ground[k] + t.water[k]) * UNIT;
+    }
+
+    /** Speed of the water in the middle of a cell to the east, blocks a second. */
+    public double speedX(int x, int z) {
+        return 0.5 * (face(x, z, true) + face(x + 1, z, true));
+    }
+
+    /** Speed to the south. */
+    public double speedZ(int x, int z) {
+        return 0.5 * (face(x, z, false) + face(x, z + 1, false));
+    }
+
+    private double face(int x, int z, boolean east) {
+        FloodTile t = find(x, z);
+        if (t == null || !t.awake()) return 0;
+        return (east ? t.now.u : t.now.v)[inTile(x, z)];
+    }
+
+    /** All water there is now, blocks³. */
+    public double volume() {
+        return units() * UNIT * cell * cell;
+    }
+
+    /** All water there is, in whole units: exactly {@link #balance}. */
+    long units() {
+        long sum = 0;
+        for (FloodTile t : tiles.values()) for (int w : t.water) sum += w;
+        return sum;
+    }
+
+    /** Units that came in minus units that went out. */
+    long balance() {
+        return added - removed;
+    }
+
+    /** Water that came in since the start (poured, or from held cells), blocks³. */
+    public double added() {
+        return added * UNIT * cell * cell;
+    }
+
+    /** Water that went out since the start, blocks³. */
+    public double removed() {
+        return removed * UNIT * cell * cell;
+    }
+
+    public int tileCount() {
+        return tiles.size();
+    }
+
+    public int awakeTiles() {
+        int n = 0;
+        for (FloodTile t : tiles.values()) if (t.awake()) n++;
+        return n;
+    }
+
+    /** Whether the last tile asked for did not fit any more. */
+    public boolean full() {
+        return full;
+    }
+}

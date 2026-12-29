@@ -1,0 +1,20 @@
+{
+  "storm_siren": {
+    "subtitle": "subtitles.earth_terrain.storm_siren",
+    "sounds": [
+      {
+        "name": "earth_terrain:storm_siren",
+        "attenuation_distance": 96
+      }
+    ]
+  },
+  "waterfall": {
+    "subtitle": "subtitles.earth_terrain.waterfall",
+    "sounds": [
+      {
+        "name": "minecraft:item/elytra/elytra_loop",
+        "stream": true
+      }
+    ]
+  }
+}

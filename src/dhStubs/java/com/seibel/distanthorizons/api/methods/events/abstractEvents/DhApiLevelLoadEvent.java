@@ -1,0 +1,16 @@
+package com.seibel.distanthorizons.api.methods.events.abstractEvents;
+
+import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper;
+import com.seibel.distanthorizons.api.methods.events.interfaces.IDhApiEvent;
+import com.seibel.distanthorizons.api.methods.events.interfaces.IDhApiEventParam;
+import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiEventParam;
+
+public abstract class DhApiLevelLoadEvent implements IDhApiEvent<DhApiLevelLoadEvent.EventParam> {
+    public abstract void onLevelLoad(DhApiEventParam<EventParam> event);
+
+    public static class EventParam implements IDhApiEventParam {
+        public final IDhApiLevelWrapper levelWrapper;
+
+        public EventParam(IDhApiLevelWrapper levelWrapper) { this.levelWrapper = levelWrapper; }
+    }
+}

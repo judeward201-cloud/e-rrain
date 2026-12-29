@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "earth_terrain:boreal_bog",
+    "earth_terrain:kelp_shelf",
+    "earth_terrain:temperate_rainforest"
+  ]
+}

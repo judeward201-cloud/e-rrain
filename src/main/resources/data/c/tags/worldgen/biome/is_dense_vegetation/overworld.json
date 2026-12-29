@@ -1,0 +1,7 @@
+{
+  "replace": false,
+  "values": [
+    "earth_terrain:cloud_forest",
+    "earth_terrain:temperate_rainforest"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "earth_terrain:cold_steppe",
+    "earth_terrain:mediterranean_scrub",
+    "earth_terrain:salt_marsh"
+  ]
+}
