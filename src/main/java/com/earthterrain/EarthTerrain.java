@@ -61,6 +61,17 @@ public class EarthTerrain {
         com.earthterrain.placed.PlayerBlocks.register(modEventBus, NeoForge.EVENT_BUS);
         com.earthterrain.flood.write.FloodWaterBlock.register(modEventBus);
         com.earthterrain.flood.run.Floods.register(NeoForge.EVENT_BUS);
+        com.earthterrain.volcano.run.Volcanism.register(modEventBus, NeoForge.EVENT_BUS);
+        com.earthterrain.quake.run.Quaking.register(NeoForge.EVENT_BUS);
+        modContainer.registerConfig(net.neoforged.fml.config.ModConfig.Type.SERVER, com.earthterrain.quake.run.QuakeConfig.SPEC, com.earthterrain.quake.run.QuakeConfig.FILE);
+        modContainer.registerConfig(net.neoforged.fml.config.ModConfig.Type.SERVER, com.earthterrain.flood.FloodConfig.SPEC, com.earthterrain.flood.FloodConfig.FILE);
+        com.earthterrain.hazard.HazardSounds.register(modEventBus);
+        com.earthterrain.hazard.Hazards.register(NeoForge.EVENT_BUS);
+        modContainer.registerConfig(net.neoforged.fml.config.ModConfig.Type.SERVER, com.earthterrain.hazard.HazardConfig.SPEC, com.earthterrain.hazard.HazardConfig.FILE);
+        com.earthterrain.slide.run.SlideSounds.register(modEventBus);
+        com.earthterrain.slide.run.Landslides.register(NeoForge.EVENT_BUS);
+        com.earthterrain.quake.run.Quaking.listen(com.earthterrain.slide.run.Landslides::quake);
+        modContainer.registerConfig(net.neoforged.fml.config.ModConfig.Type.SERVER, com.earthterrain.slide.SlideConfig.SPEC, com.earthterrain.slide.SlideConfig.FILE);
         com.earthterrain.compat.dh.DhConfig.updateOldFile(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve(MODID + "-common.toml"));
         modContainer.registerConfig(net.neoforged.fml.config.ModConfig.Type.COMMON, com.earthterrain.compat.dh.DhConfig.SPEC);
         // Only touch the bridge's classes when Sable is there (they use its types).
@@ -89,6 +100,10 @@ public class EarthTerrain {
     private void registerPayloads(RegisterPayloadHandlersEvent event) {
         event.registrar("1").optional().playToClient(WeatherSync.TYPE, WeatherSync.CODEC,
                 (payload, ctx) -> ctx.enqueueWork(() -> com.earthterrain.weather.client.ClientWeather.receive(payload)));
+        event.registrar("1").optional().playToClient(com.earthterrain.hazard.HailSync.TYPE, com.earthterrain.hazard.HailSync.CODEC,
+                (payload, ctx) -> ctx.enqueueWork(() -> com.earthterrain.hazard.client.HailClient.receive(payload.power())));
+        event.registrar("1").optional().playToClient(com.earthterrain.hazard.BlizzardSync.TYPE, com.earthterrain.hazard.BlizzardSync.CODEC,
+                (payload, ctx) -> ctx.enqueueWork(() -> com.earthterrain.hazard.client.BlizzardClient.receive(payload)));
         event.registrar("1").optional().playToClient(com.earthterrain.weather.CloudSync.TYPE, com.earthterrain.weather.CloudSync.CODEC,
                 (payload, ctx) -> ctx.enqueueWork(() -> com.earthterrain.weather.client.CloudLayer.receive(payload.field())));
         event.registrar("1").optional().playToClient(com.earthterrain.weather.FoliageSync.TYPE, com.earthterrain.weather.FoliageSync.CODEC,
@@ -96,6 +111,16 @@ public class EarthTerrain {
         event.registrar("1").optional().playToClient(com.earthterrain.weather.RadarPayloads.Data.TYPE,
                 com.earthterrain.weather.RadarPayloads.Data.CODEC,
                 (payload, ctx) -> ctx.enqueueWork(() -> com.earthterrain.weather.client.RadarScreen.receive(payload)));
+        event.registrar("1").optional().playToClient(com.earthterrain.volcano.run.VolcanoSync.TYPE, com.earthterrain.volcano.run.VolcanoSync.CODEC,
+                (payload, ctx) -> ctx.enqueueWork(() -> com.earthterrain.volcano.client.ClientVolcanoes.receive(payload)));
+        event.registrar("1").optional().playToClient(com.earthterrain.volcano.run.BombSync.TYPE, com.earthterrain.volcano.run.BombSync.CODEC,
+                (payload, ctx) -> ctx.enqueueWork(() -> com.earthterrain.volcano.client.ClientBombs.receive(payload)));
+        event.registrar("1").optional().playToClient(com.earthterrain.volcano.run.FlowSync.TYPE, com.earthterrain.volcano.run.FlowSync.CODEC,
+                (payload, ctx) -> ctx.enqueueWork(() -> com.earthterrain.volcano.client.FlowCloud.receive(payload)));
+        event.registrar("1").optional().playToClient(com.earthterrain.volcano.run.SteamSync.TYPE, com.earthterrain.volcano.run.SteamSync.CODEC,
+                (payload, ctx) -> ctx.enqueueWork(() -> com.earthterrain.volcano.client.SteamCloud.receive(payload)));
+        event.registrar("1").optional().playToClient(com.earthterrain.quake.run.QuakeSync.TYPE, com.earthterrain.quake.run.QuakeSync.CODEC,
+                (payload, ctx) -> ctx.enqueueWork(() -> com.earthterrain.quake.client.ClientQuakes.receive(payload)));
         event.registrar("1").optional().playToServer(com.earthterrain.weather.RadarPayloads.Request.TYPE,
                 com.earthterrain.weather.RadarPayloads.Request.CODEC,
                 (payload, ctx) -> ctx.enqueueWork(() -> {

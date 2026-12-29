@@ -13,11 +13,13 @@ import com.earthterrain.gen.core.RegionMaps;
 public record Site(double hardness, double loose, double wet) {
     /** Most loose ground a valley floor counts for (blocks). */
     static final double FILL = 30;
+    /** Most that any ground adds. */
+    public static final double MOST = 1.9;
 
     /** Added to the strength on firm rock: up to about 1.8 on deep wet mud, down to about -0.4 on the hardest rock. */
     public double adds() {
         double mud = 1 - Math.exp(-loose / 8);
-        return Grid.clamp(1.2 * mud + 0.6 * mud * wet - 0.6 * (hardness - 1) * (1 - mud), -0.5, 1.9);
+        return Grid.clamp(1.2 * mud + 0.6 * mud * wet - 0.6 * (hardness - 1) * (1 - mud), -0.5, MOST);
     }
 
     /** The ground of a cell of finished region maps, only read: flat land just over its river is what the river laid down. */

@@ -831,7 +831,8 @@ class Watch:
         if self.same > 90: stop_exact(s['who']); self.same = 0.0   # it hangs; its workers end with it
 
 
-def wait_for(qdir, jid):
+def wait_for(qdir, jid, away=None):
+    """away: takes the job to GitHub when it only waits here (see Away); None for jobs that stay."""
     d = os.path.join(qdir, 'jobs', jid)
     if not os.path.isdir(d): raise SystemExit(f'testq: there is no job {jid}')
     if not os.path.exists(os.path.join(d, 'done.json')): write_json(os.path.join(d, f'client-{os.getpid()}.json'), me())
@@ -841,7 +842,52 @@ def wait_for(qdir, jid):
         if r: return report(d, jid, r)
         if not os.path.exists(os.path.join(d, 'job.json')): print(f'RESULT: UNKNOWN: job {jid} is over but its results were already removed; see scheduler.log and build\\test-results'); return 4
         now = time.monotonic(); w.check(min(5, now - last)); last = now
+        if away:
+            code = away.look(qdir, jid, d)
+            if code is not None: return code
         time.sleep(1)
+
+
+class Away:
+    """Takes a test job to GitHub's machines when no worker here has begun it after WAITED seconds.
+
+    It takes the files as they were when the job was submitted, and the job leaves the queue only once the run there has begun. Whatever goes wrong, it stays in the queue."""
+    WAITED = 45
+
+    def __init__(self, root):
+        sys.path.insert(0, os.path.join(HERE, 'testq')); import github
+        self.root, self.gh, self.since = root, github, None; self.g = github.Client(root); self.tree = self.g.tree()
+
+    @staticmethod
+    def idle(state, jid):
+        """Does this job wait without any work done? Also while the queue is paused: GitHub does not disturb a game here."""
+        j = next((j for j in state.get('jobs', []) if j['id'] == jid), None)
+        return bool(j) and not j['workers'] and not j['done'] and not j['now']
+
+    def look(self, qdir, jid, d):
+        if self.g is None: return None
+        if not self.idle(read_json(os.path.join(qdir, 'state.json')) or {}, jid): self.since = None; return None
+        self.since = self.since or time.monotonic()
+        if time.monotonic() - self.since < self.WAITED: return None
+        g, self.g = self.g, None   # one try
+        suites = read_json(os.path.join(d, 'job.json'))['suites']; classes = sorted({c.split('$')[0] for s in suites for c in s['classes']})
+        part = read_json(os.path.join(d, 'job.json'))['title']; task = 'test' if all('slow' in s.get('without', []) for s in suites) else 'testAll'; whole = any(s['task'] == task and s['times'] for s in suites)
+        if whole and len(suites) == 1: classes, part = (), None
+        try:
+            sha = g.commit(self.tree); run = self.gh.begin(g, sha, task, self.gh.machines_for(self.root, task, classes), classes)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e: print(f'Job {jid} stays in the queue here; it could not go to GitHub: {e}', flush=True); return None
+        if not run: print(f'Job {jid} stays in the queue here; its run on GitHub did not show up.', flush=True); return None
+        if os.path.exists(os.path.join(d, 'done.json')): return None   # it got its turn and is over already
+        write_json(os.path.join(qdir, 'commands', f'{time.time():.3f}-{os.getpid()}.json'), {'cmd': 'cancel', 'job': jid, 'at': time.time()})
+        print(f'Job {jid} would have waited here, so it runs on GitHub instead.', flush=True)
+        return self.gh.follow(g, self.root, task, sha, run, part=part)
+
+
+def away_for(a, root):
+    """Only tests: maps and measurements write files here. TESTQ_STAY=1 or --here keeps a job on this PC."""
+    if a.cmd != 'test' or a.here or os.environ.get('TESTQ_STAY') or os.environ.get('TESTQ_DIR'): return None
+    try: return Away(root)
+    except (RuntimeError, OSError, ImportError) as e: print(f'This job stays on this PC: {e}', flush=True); return None
 
 
 def report(d, jid, r):
@@ -950,7 +996,7 @@ def test_suites(root, new, final, desc, only):
         # The scheduler's own progress folder: progress.ps1 reads the scheduler for these. Nothing else differs from Gradle.
         args = [f'-Dearth_terrain.testProgress={os.path.join(final, "progress")}' if a.startswith('-Dearth_terrain.testProgress=') else a for a in d['jvmArgs']]
         os.makedirs(os.path.join(new, 'out', str(i)))
-        suites.append({'kind': 'test', 'task': d['task'], 'java': d['java'], 'jvmArgs': args, 'workingDir': d['workingDir'], 'classes': classes, 'times': None if only else 'fast' if d['excludeTags'] else 'all', 'mem': round((heap_gb(args) or 2) + 0.4, 2)})
+        suites.append({'kind': 'test', 'task': d['task'], 'java': d['java'], 'jvmArgs': args, 'workingDir': d['workingDir'], 'classes': classes, 'times': None if only else 'fast' if d['excludeTags'] else 'all', 'without': d['excludeTags'], 'mem': round((heap_gb(args) or 2) + 0.4, 2)})
     return drop_twice(suites, desc)
 
 
@@ -1056,12 +1102,13 @@ def main():
     for o in (sys.stdout, sys.stderr): o.reconfigure(encoding='utf-8', errors='replace')
     p = argparse.ArgumentParser(prog='testq.py', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); sub = p.add_subparsers(dest='cmd', required=True)
     t = sub.add_parser('test'); t.add_argument('tasks', nargs='+'); t.add_argument('--tests', action='append', default=[]); t.add_argument('--slow', action='store_true')
+    t.add_argument('--here', action='store_true', help='never on GitHub, also when it has to wait')
     o = sub.add_parser('tool'); o.add_argument('task'); o.add_argument('--args')
     r = sub.add_parser('run'); r.add_argument('command', nargs=argparse.REMAINDER)
     for x in (t, o, r): x.add_argument('--priority', choices=list(LEVEL)); x.add_argument('--workers', type=count_or_auto)
     for x in (o, r): x.add_argument('--title', help='what the list shows, a few plain words')
     for x in (o, r): x.add_argument('--mem', type=float, help='GB it may need'); x.add_argument('--log'); x.add_argument('--tail', action='store_true', help='print the last lines also when it worked')
-    x = sub.add_parser('github'); x.add_argument('task', nargs='?', default='testAll', choices=['testAll', 'test']); x.add_argument('--machines', default='5', choices=['1', '2', '3', '4', '5', '6', '8', '10'])
+    x = sub.add_parser('github'); x.add_argument('task', nargs='?', default='testAll', choices=['testAll', 'test']); x.add_argument('--machines', choices=['1', '2', '3', '4', '5', '6', '8', '10'])
     x.add_argument('--again', action='store_true', help='a new run although this commit already has one')
     sub.add_parser('status'); sub.add_parser('resume')
     x = sub.add_parser('priority'); x.add_argument('job'); x.add_argument('level', choices=list(LEVEL))
@@ -1073,7 +1120,9 @@ def main():
         sys.path.insert(0, os.path.join(HERE, 'testq')); import github
         return github.github(os.path.abspath(git('rev-parse', '--show-toplevel')), a.task, a.machines, a.again)
     q = queue_dir()
-    if a.cmd in ('test', 'tool', 'run'): return wait_for(q, submit(a, q))
+    if a.cmd in ('test', 'tool', 'run'):
+        away = away_for(a, os.path.abspath(git('rev-parse', '--show-toplevel')))   # before compiling: the files as they are now
+        return wait_for(q, submit(a, q), away)
     if a.cmd == 'wait': return wait_for(q, a.job)
     if a.cmd == 'status': print(*status(q), sep='\n'); return 0
     return command(q, **{k: v for k, v in vars(a).items()})

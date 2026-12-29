@@ -51,6 +51,11 @@ public final class Shaking {
         return 1000 * Math.pow(10, 0.5 * magnitude - 1.85) / SHRINK;
     }
 
+    /** Magnitude of a quake that breaks the rock along so many blocks: {@link #breaks} the other way round. */
+    public static double magnitude(double breaks) {
+        return 2 * (Math.log10(breaks * SHRINK / 1000) + 1.85);
+    }
+
     /** Seconds the strong part of the shaking lasts. */
     public static double seconds(double magnitude) {
         return Grid.clamp(5 * Math.pow(2, magnitude - 5), 1, 30);

@@ -1,7 +1,7 @@
 package com.earthterrain.weather.core;
 
 /**
- * The simulated cloud around a point, on a world-anchored lattice: cover, rain, instability and cloud base per node,
+ * The simulated cloud around a point, on a world-anchored lattice: cover, rain, instability, cloud base and snow per node,
  * plus the wind that carries the clouds. Plain data: the server samples it, the client builds its cloud layer from it.
  */
 public final class CloudField {
@@ -9,7 +9,7 @@ public final class CloudField {
     public static final int SIZE = 41, STEP = 256;
     /** Blocks of height per base unit, so a byte reaches Y 2,040. */
     public static final int BASE_UNIT = 8;
-    static final double MAX_RAIN = 2, MAX_INSTAB = 20;
+    public static final double MAX_RAIN = 2, MAX_INSTAB = 20;
     /** Cells the base is averaged over each way (twice), so the deck stays nearly level and summits stand out of it. */
     private static final int BLUR = 3;
 
@@ -19,12 +19,26 @@ public final class CloudField {
     public final float windU, windV;
     /** Per node, row-major, z downwards, unsigned bytes. */
     public final byte[] cover, rain, instab, base;
+    /** Per node, how much of {@link #rain} falls as snow: 0 = all rain, 255 = all snow. */
+    public final byte[] snow;
+    /** Per node: fog 0..1, and the lowest ground round the node in {@link #BASE_UNIT} blocks of Y, on which it lies. */
+    public final byte[] fog, floor;
 
+    /** Without snow. */
     public CloudField(int originX, int originZ, float windU, float windV, byte[] cover, byte[] rain, byte[] instab, byte[] base) {
+        this(originX, originZ, windU, windV, cover, rain, instab, base, new byte[SIZE * SIZE]);
+    }
+
+    /** Without fog. */
+    public CloudField(int originX, int originZ, float windU, float windV, byte[] cover, byte[] rain, byte[] instab, byte[] base, byte[] snow) {
+        this(originX, originZ, windU, windV, cover, rain, instab, base, snow, new byte[SIZE * SIZE], new byte[SIZE * SIZE]);
+    }
+
+    public CloudField(int originX, int originZ, float windU, float windV, byte[] cover, byte[] rain, byte[] instab, byte[] base, byte[] snow, byte[] fog, byte[] floor) {
         int c = SIZE * SIZE;
-        if (cover.length != c || rain.length != c || instab.length != c || base.length != c) throw new IllegalArgumentException("cloud field size");
+        if (fog.length != c || floor.length != c || snow.length != c || cover.length != c || rain.length != c || instab.length != c || base.length != c) throw new IllegalArgumentException("cloud field size");
         this.originX = originX; this.originZ = originZ; this.windU = windU; this.windV = windV;
-        this.cover = cover; this.rain = rain; this.instab = instab; this.base = base;
+        this.cover = cover; this.rain = rain; this.instab = instab; this.base = base; this.snow = snow; this.fog = fog; this.floor = floor;
     }
 
     /** Samples the fine grid where it reaches and the background grid beyond, around block (x, z). */
@@ -36,7 +50,7 @@ public final class CloudField {
     public static CloudField sample(WeatherGrids.ByPlace grids, double x, double z) {
         int ox = (Math.floorDiv((int) Math.floor(x), STEP) - SIZE / 2) * STEP, oz = (Math.floorDiv((int) Math.floor(z), STEP) - SIZE / 2) * STEP;
         int c = SIZE * SIZE, m = SIZE + 4 * BLUR;
-        byte[] cv = new byte[c], ra = new byte[c], in = new byte[c], ba = new byte[c];
+        byte[] cv = new byte[c], ra = new byte[c], in = new byte[c], ba = new byte[c], sn = new byte[c], fo = new byte[c], fl = new byte[c];
         for (int j = 0; j < SIZE; j++) for (int i = 0; i < SIZE; i++) {
             double wx = ox + i * STEP, wz = oz + j * STEP;
             AtmosphereGrid g = grids.at(wx, wz);
@@ -44,6 +58,14 @@ public final class CloudField {
             cv[p] = unit(g.sampleAt(g.cover, wx, wz));
             ra[p] = unit(g.sampleAt(g.precip, wx, wz) / MAX_RAIN);
             in[p] = unit(g.sampleAt(g.instab, wx, wz) / MAX_INSTAB);
+            sn[p] = unit(snowShare(g.sampleAt(g.t, wx, wz), g.sampleAt(g.tUp, wx, wz)));
+            int cell = g.cellAt(wx, wz);
+            double steam = cell < 0 || !g.isWater(cell) ? 0 : steam(g.t[cell], g.sst[cell], Math.hypot(g.u[cell], g.v[cell]));
+            fo[p] = unit(Math.max(g.sampleAt(g.fog, wx, wz), steam));
+            // Cold air pools on the lowest ground near by; hills stand out of it.
+            double low = Double.MAX_VALUE;
+            for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++) low = Math.min(low, g.sampleAt(g.cHeight, wx + a * STEP, wz + b * STEP));
+            fl[p] = (byte) Math.round(Math.max(0, Math.min(255, (SEA + Math.max(0, low)) / BASE_UNIT)));
         }
         float[] raw = new float[m * m];
         for (int j = 0; j < m; j++) for (int i = 0; i < m; i++) {
@@ -59,7 +81,25 @@ public final class CloudField {
         }
         AtmosphereGrid g = grids.at(x, z);
         return new CloudField(ox, oz, (g.sampleAt(g.u, x, z) + g.sampleAt(g.uUp, x, z)) / 2,
-                (g.sampleAt(g.v, x, z) + g.sampleAt(g.vUp, x, z)) / 2, cv, ra, in, ba);
+                (g.sampleAt(g.v, x, z) + g.sampleAt(g.vUp, x, z)) / 2, cv, ra, in, ba, sn, fo, fl);
+    }
+
+    private static final int SEA = 63;
+
+    /** Steam over water {@code sea} °C warm in much colder, calm air {@code t}: thin, as fog 0..0.35. {@code wind} in weather units. */
+    static double steam(double t, double sea, double wind) {
+        return 0.35 * Math.max(0, Math.min(1, (sea - t - 4) / 6)) * Math.max(0, Math.min(1, 1.3 - wind / 0.6));
+    }
+
+    /**
+     * Share of the precipitation that falls as snow at ground temperature {@code t} and upper temperature {@code up}, °C.
+     * The same limits as {@link AtmosphereGrid}'s types, but without steps: all snow to 0.5, half in sleet, rain from 2.5.
+     * Freezing rain is rain.
+     */
+    static double snowShare(double t, double up) {
+        double cold = Math.max(0, Math.min(1, (2.5 - t) / 2));
+        double warmAbove = Math.max(0, Math.min(1, -t)) * Math.max(0, Math.min(1, (up + 14) / 1));
+        return cold * (1 - warmAbove);
     }
 
     /**

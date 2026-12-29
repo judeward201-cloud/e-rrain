@@ -290,6 +290,7 @@ final class FloodStep {
 
     private void store(FloodTile t) {
         FloodTile.Flow f = t.next;
+        int[] water = t.nextWater;
         boolean moved = false;
         int wet = 0;
         float need = 0;
@@ -300,13 +301,13 @@ final class FloodStep {
             System.arraycopy(nx, k, f.moveX, q, N);
             System.arraycopy(nz, k, f.moveZ, q, N);
             if (!wetRow[j + P - 1] && !wetRow[j + P] && !wetRow[j + P + 1]) {
-                Arrays.fill(f.water, q, q + N, 0);
+                Arrays.fill(water, q, q + N, 0);
                 continue;
             }
-            for (int i = 0; i < N; i++) wet |= f.water[q + i] = h[k + i] + nx[k + i] - nx[k + i + 1] + nz[k + i] - nz[k + i + W];
+            for (int i = 0; i < N; i++) wet |= water[q + i] = h[k + i] + nx[k + i] - nx[k + i + 1] + nz[k + i] - nz[k + i + W];
             for (int i = 0; i < N; i++) {
                 float speed = Math.abs(un[k + i]) + Math.abs(vn[k + i]), rest = need - speed;
-                if (rest < 0 || FloodTile.WAVE * f.water[q + i] > rest * rest) need = speed + FloodTile.wave(f.water[q + i]); // the root only where it counts
+                if (rest < 0 || FloodTile.WAVE * water[q + i] > rest * rest) need = speed + FloodTile.wave(water[q + i]); // the root only where it counts
             }
             for (int i = 0; i < N && !moved; i++) moved = moves(un[k + i], nx[k + i]) || moves(vn[k + i], nz[k + i]);
         }

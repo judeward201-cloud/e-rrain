@@ -4,6 +4,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.dont_write_b
 import github as gh, shards as s
 
 A, SHA = 'org.junit.jupiter.api', 'a' * 40
+RULES = 'vault/Reference/Biomes/biome-rules.json'
 STUBS = {'Test': 'METHOD', 'Nested': 'TYPE', 'Tag': 'TYPE, java.lang.annotation.ElementType.METHOD'}
 CODE = {'Plain': 'class Plain { long big = 5000000000L; double d = 1.5; @Deprecated int f; @Test void a() {} }',
         'SlowAll': '@Tag("slow") class SlowAll { @Test void a() {} }',
@@ -43,6 +44,7 @@ class Find(Temp):
         self.assertEqual(s.test_classes(out), ['p.' + n for n in ('Child', 'FromBase', 'Mixed', 'Outer', 'Plain', 'SlowAll', 'SlowMethod')])
         self.assertEqual(s.test_classes(out, {'slow'}), ['p.' + n for n in ('FromBase', 'Mixed', 'Outer', 'Plain')])
         self.assertTrue({'p.Plain', 'p.SlowAll', 'p.Mixed'} <= set(s.source_classes(src))); self.assertNotIn('p.Base', s.source_classes(src))
+        quick = s.source_classes(src, {'slow'}); self.assertIn('p.Plain', quick); self.assertNotIn('p.SlowAll', quick)   # `test` leaves these out: not missing
 
 
 class Split(unittest.TestCase):
@@ -105,10 +107,12 @@ class Compare(Temp):
 
 class Fake:
     def __init__(self, runs=(), dirty='', ends='success'): self.list, self.dirty, self.ends, self.did = list(runs), dirty, ends, []
-    def git(self, *a): return {'status': self.dirty, 'rev-parse': SHA, 'ls-tree': 'x'}[a[0]]
+    def git(self, *a): return {'status': self.dirty}[a[0]]
+    def tree(self, commit=None): return 't'
+    def commit(self, tree): return SHA
     def runs(self, sha): return list(self.list)
     def api(self, path): self.did.append('look'); return {**self.list[-1], 'status': 'completed', 'conclusion': self.ends}
-    def start(self, sha, task, machines): self.did.append('start'); self.list.append(run(9, status='queued', conclusion=None))
+    def start(self, sha, task, machines, classes=()): self.did.append('start'); self.list.append(run(9, status='queued', conclusion=None))
     def forget(self, sha): self.did.append('forget')
 
 
@@ -131,6 +135,62 @@ class Client(Temp):
     def test_uncommitted(self):
         with self.assertRaises(SystemExit) as e: self.go(Fake(dirty=' M x'))
         self.assertIn('NOT STARTED', e.exception.code)
+
+
+class Public(Temp):
+    """What is sent can be read by anybody."""
+    def kinds(self, text, name='src/A.java', words=('jane', 'C:\\Users\\jane')): return [k for _, k in gh.personal(name, text if isinstance(text, bytes) else text.encode(), words)]
+
+    def test_finds_personal_things(self):
+        self.assertEqual(self.kinds('// by Jane, 2026'), ['a private word']); self.assertEqual(self.kinds('x', name='src/jane.txt'), ['a private word'])
+        self.assertEqual(self.kinds(b'\x89PNG\0\0 Author Jane \0'), ['a private word'])
+        self.assertEqual(self.kinds('mail some.one' + '@' + 'web.org'), ['an email address']); self.assertEqual(self.kinds('t = "gh' + 'p_' + 'a1' * 15 + '"'), ['a key'])
+
+    def test_lets_the_rest_through(self): self.assertEqual(self.kinds('janet and noreply@anthropic.com, 1+me@users.noreply.github.com, @Override, a@b'), [])
+
+    def test_the_word_itself_is_not_shown(self): self.assertNotIn('jane', str(gh.personal('src/A.java', b'jane', ('jane',))).lower())
+
+    def repo(self):
+        def g(*a): return subprocess.run(['git', '-c', 'user.name=x', '-c', 'user.email=x@example.com', *a], cwd=self.t, capture_output=True, text=True, check=True).stdout.strip()
+        g('init', '-q', '-b', 'main')
+        for f, t in (('src/A.java', 'a'), ('TASKS.md', 'plans'), ('vault/N.md', 'notes'), ('vault/Reference/Biomes/biome-rules.json', '{}'), ('gradlew', 'x'), ('.gitignore', 'build/\n')):
+            os.makedirs(os.path.dirname(os.path.join(self.t, f)) or self.t, exist_ok=True)
+            with open(os.path.join(self.t, f), 'w') as o: o.write(t)
+        g('add', '-A'); g('commit', '-qm', 'one'); return g
+
+    def test_only_what_tests_need(self):
+        g = self.repo(); c = gh.Client(self.t)
+        for f in ('src/New.java', 'private-notes.txt', 'build/x'):
+            os.makedirs(os.path.dirname(os.path.join(self.t, f)) or self.t, exist_ok=True)
+            with open(os.path.join(self.t, f), 'w') as o: o.write('n')
+        self.assertEqual(g('ls-tree', '-r', '--name-only', c.tree()).split(), ['.gitignore', 'gradlew', 'src/A.java', 'src/New.java', RULES])
+        self.assertEqual(g('ls-tree', '-r', '--name-only', c.tree('HEAD')).split(), ['.gitignore', 'gradlew', 'src/A.java', RULES])
+        self.assertEqual(g('status', '--porcelain').splitlines(), ['?? private-notes.txt', '?? src/New.java'])   # nothing staged
+
+    def test_nothing_without_the_list_or_with_a_private_word(self):
+        g = self.repo(); c = gh.Client(self.t); base = g('commit-tree', c.tree('HEAD'), '-m', 'x')
+        with open(os.path.join(self.t, 'src', 'B.java'), 'w') as o: o.write('// zebrafish')
+        with self.assertRaisesRegex(RuntimeError, 'testq-private'): c.check(base, c.tree())
+        with open(os.path.join(self.t, '.git', 'testq-private.txt'), 'w') as o: o.write('Zebrafish\n')
+        with self.assertRaisesRegex(RuntimeError, 'a private word in src/B.java'): c.check(base, c.tree())
+        os.remove(os.path.join(self.t, 'src', 'B.java')); c.check(base, c.tree())
+
+
+class Times(Temp):
+    def test_a_small_run_does_not_shrink_the_next(self):
+        """Three measured classes made the next testAll run on one machine (2026-12-29)."""
+        os.makedirs(os.path.join(self.t, 'tools'))
+        for f, rows in (('test-times.tsv', {f'C{i}': 100 for i in range(40)}), ('test-times-github.tsv', {'C1': 300, 'New': 5})):
+            with open(os.path.join(self.t, 'tools', f), 'w') as o: o.writelines(f'{c}\t{n}\n' for c, n in rows.items())
+        t = s.all_times(self.t); self.assertEqual((len(t), t['C1'], t['C2'], t['New']), (41, 300, 100, 5)); self.assertEqual(gh.machines_for(self.t, 'testAll'), '10')
+        self.assertEqual(gh.machines_for(self.t, 'testAll', ['C2', 'New']), '1')
+
+
+class Chosen(unittest.TestCase):
+    def test_all_or_the_named(self):
+        self.assertEqual(s.chosen(['a.A', 'a.B'], ''), ['a.A', 'a.B']); self.assertEqual(s.chosen(['a.A', 'a.B'], 'a.B a.B'), ['a.B'])
+        for bad in ('a.C', '--tests', 'a;b'):
+            with self.assertRaises(SystemExit): s.chosen(['a.A'], bad)
 
 
 class Workflows(unittest.TestCase):

@@ -5,6 +5,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * Flood water flowing over given ground: depth and speed on a grid of square cells, in tiles that are made when water reaches them, sleep
@@ -37,7 +41,10 @@ public final class FloodSim {
     /** In order of their place, so that who gets the last free tile never depends on the past. */
     final Map<Long, FloodTile> tiles = new TreeMap<>();
     private final float[] heights = new float[FloodTile.CELLS];
-    private boolean parallel, full, riversLeave;
+    private boolean full;
+    private Executor helpers;
+    private int helping;
+    private Where riversLeave = (tx, tz) -> false;
     private int maxMoving = Integer.MAX_VALUE, moving;
     float lastDt;
     long added, removed;
@@ -70,12 +77,23 @@ public final class FloodSim {
      * what is left of it goes down the river out of sight. Counted in {@link #removed}.
      */
     public void setRiversLeave(boolean on) {
-        riversLeave = on;
+        riversLeave = (tx, tz) -> on;
     }
 
-    /** Works out the tiles on several threads (the common pool); the result stays the same. */
-    public void setParallel(boolean on) {
-        parallel = on;
+    /** The same, only at the edges of these tiles: far below its source a flood need not be shown, and tiles are few. */
+    public void setRiversLeave(Where tiles) {
+        riversLeave = tiles;
+    }
+
+    /** Some of the tiles. */
+    public interface Where {
+        boolean at(int tx, int tz);
+    }
+
+    /** Lets up to so many threads of a pool help this one with the tiles; the water stays the same to the last bit. Without a free thread it goes on alone. */
+    public void setHelpers(Executor pool, int most) {
+        helpers = pool;
+        helping = most;
     }
 
     /** The largest step (seconds) at which no wave is slowed yet, for the water there is now; infinite when all sleeps. */
@@ -114,7 +132,7 @@ public final class FloodSim {
         run.clear();
         for (FloodTile t : tiles.values()) if (t.awake()) run.add(t);
         float d = (float) dt, last = lastDt == 0 ? d : lastDt;
-        (parallel ? run.parallelStream() : run.stream()).forEach(t -> WORK.get().run(around(t), d, last, cell, manning));
+        new Round(run, d, last).go();
         lastDt = d;
         for (FloodTile t : run) {
             t.swap();
@@ -124,6 +142,51 @@ public final class FloodSim {
         }
         for (FloodTile t : run) if (t.quiet >= REST_STEPS) t.sleep();
         for (FloodTile t : run) if (t.idle() && !nextToAwake(t)) tiles.remove(key(t.tx, t.tz));
+    }
+
+    /** The tiles of one step, shared out one by one among this thread and its helpers. A helper that comes too late finds nothing left to do. */
+    private final class Round implements Runnable {
+        /** Tiles for which it is worth waking one more thread: about 1 ms of work. */
+        private static final int EACH = 8;
+        private final List<FloodTile> run;
+        private final float dt, last;
+        private final AtomicInteger next = new AtomicInteger(), left;
+        private final Thread owner = Thread.currentThread();
+        private volatile Throwable error;
+
+        Round(List<FloodTile> run, float dt, float last) {
+            this.run = run;
+            this.dt = dt;
+            this.last = last;
+            left = new AtomicInteger(run.size());
+        }
+
+        void go() {
+            try {
+                for (int n = Math.min(helping, run.size() / EACH - 1); n > 0; n--) helpers.execute(this);
+            } catch (RejectedExecutionException closed) {
+                // The pool has ended: this thread does it all.
+            }
+            run();
+            for (int spins = 0; left.get() > 0; spins++) {
+                if (spins < 2000) Thread.onSpinWait();
+                else LockSupport.parkNanos(this, 1_000_000);
+            }
+            if (error != null) throw new IllegalStateException("a tile of the flood failed", error);
+        }
+
+        @Override
+        public void run() {
+            for (int k; (k = next.getAndIncrement()) < run.size(); ) {
+                try {
+                    WORK.get().run(around(run.get(k)), dt, last, cell, manning);
+                } catch (Throwable t) {
+                    error = t;
+                } finally {
+                    if (left.decrementAndGet() == 0) LockSupport.unpark(owner);
+                }
+            }
+        }
     }
 
     /** Makes or wakes the neighbours the water at the tile's edges is about to run into. */
@@ -136,7 +199,7 @@ public final class FloodSim {
                 int k = dx != 0 ? n * TILE + (dx < 0 ? 0 : TILE - 1) : (dz < 0 ? 0 : TILE - 1) * TILE + n;
                 if (o == null) {
                     if (t.water[k] <= FILM) continue;
-                    if (riversLeave && t.river != null && t.river[k] > 0) {
+                    if (t.river != null && t.river[k] > 0 && riversLeave.at(t.tx, t.tz)) {
                         if (t.held == null || t.held[k] == FloodTile.FREE) setWater(t, k, 0);
                         continue;
                     }

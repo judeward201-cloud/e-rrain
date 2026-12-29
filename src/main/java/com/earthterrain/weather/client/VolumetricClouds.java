@@ -6,6 +6,8 @@ import com.earthterrain.weather.core.CloudField;
 import com.earthterrain.weather.core.CloudMap;
 import com.earthterrain.weather.core.CloudMesher;
 import com.earthterrain.weather.core.CloudNoise;
+import com.earthterrain.weather.core.PrecipLook;
+import com.earthterrain.weather.core.Rainbow;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -14,6 +16,7 @@ import com.mojang.blaze3d.vertex.BufferUploader;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ShortBuffer;
+import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.util.Mth;
@@ -30,7 +33,7 @@ import org.lwjgl.opengl.GL30;
  * works is in the vault (Clouds, "Volumetric clouds"). Drawn at part of the screen's size, then brought up to full size
  * along the edges of what stands in front. {@link CloudLayer} decides when.
  */
-final class VolumetricClouds {
+public final class VolumetricClouds {
     private static final int SIZE = CloudMap.SIZE, COARSE = SIZE / 8;
 
     private static CloudProgram map, coarse, march, compose, blocks;
@@ -54,6 +57,9 @@ final class VolumetricClouds {
         return tune;
     }
     private static boolean broken;
+    /** The quality in use and what the world is drawn into. The test tool WeatherView has its own. */
+    static Supplier<CloudConfig.Quality> quality = CloudConfig::quality;
+    static Supplier<RenderTarget> screenSource = () -> Minecraft.getInstance().getMainRenderTarget();
     private static int vao, noise;
     /** Cloud maps before and after this step of the weather, and this frame's with its coarse version. */
     private static int oldMap, newMap;
@@ -64,10 +70,24 @@ final class VolumetricClouds {
     private static final Matrix4f FROM_CLIP = new Matrix4f(), TO_CLIP = new Matrix4f();
     private static final float[] GAME = new float[2], CLIP_W = new float[4];
     private static int scale;
+    /** Of the streaks' pattern (5,200 blocks high) per second: about 45 blocks a second. */
+    private static final double RAIN_SPEED = 45 / 5200.0;
 
-    /** What a frame needs from {@link CloudLayer}. offset: how far the wind carried the pattern. */
+    /** What a frame needs from {@link CloudLayer}. offset: how far the wind carried the pattern. open: sky light at the eye, 0..1. */
     record Frame(Matrix4f modelView, Matrix4f projection, Vec3 camera, double offsetX, double offsetZ, CloudMesher.State state,
-                 float morph, CloudBase base, int baseTexture, float range, float partial, boolean pack) {}
+                 float morph, CloudBase base, int baseTexture, float range, boolean pack, Rain rain, Glow glow, Fog fog, float open) {}
+
+    /** Fog on the land: the texture of {@link com.earthterrain.weather.core.FogMap} and the highest Y it reaches; seconds: for its slow waves. */
+    record Fog(int texture, float top, double seconds) {}
+
+    /** Lightning inside the clouds: how many, four numbers each for the place from the camera and the radius, and how bright each is. */
+    record Glow(int count, float[] places, float[] bright) {}
+
+    /** As many as march.fsh has room for. */
+    static final int GLOWS = 4;
+
+    /** The veils of rain: the texture of {@link com.earthterrain.weather.core.RainMap}, the slant (blocks sideways per block down) and the seconds of falling; bow: how strong a rainbow may be. */
+    record Rain(int texture, double[] slant, double seconds, float bow) {}
 
     private VolumetricClouds() {}
 
@@ -187,8 +207,12 @@ final class VolumetricClouds {
     /** What both styles need before they draw: the programs, the world's depth so far and how to read it. */
     private static void prepare(Matrix4f modelView, Matrix4f projection) throws IOException {
         if (compose == null) compose = new CloudProgram("compose");
-        if (vao == 0) vao = GlStateManager._glGenVertexArrays();
-        solid = copyDepth(solid, Minecraft.getInstance().getMainRenderTarget());
+        solid = copyDepth(solid, screenSource.get());
+        view(modelView, projection);
+    }
+
+    /** How to get from a pixel and its depth to a place. */
+    static void view(Matrix4f modelView, Matrix4f projection) {
         TO_CLIP.set(projection).mul(modelView);
         TO_CLIP.invert(FROM_CLIP);
         CLIP_W[0] = TO_CLIP.m03();
@@ -205,63 +229,93 @@ final class VolumetricClouds {
         return blocks;
     }
 
-    /** Marches the clouds into their picture. Leaves the framebuffer {@code outer} bound. */
-    static void paint(Frame f, ClientLevel level, int outer) throws IOException {
-        RenderTarget screen = Minecraft.getInstance().getMainRenderTarget();
-        CloudConfig.Quality q = CloudConfig.quality();
-        int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        if (march == null) {
-            map = new CloudProgram("map");
-            coarse = new CloudProgram("coarse");
-            march = new CloudProgram("march");
-        }
-        if (current == null) {
-            current = new Target(SIZE, SIZE, GL11.GL_LINEAR, GL30.GL_RGBA16F);
-            squares = new Target(COARSE, COARSE, GL11.GL_NEAREST, GL30.GL_RG32F);
-        }
-        scale = q == CloudConfig.Quality.MEDIUM && (tune() & 16) == 0 ? 2 : q.scale;
-        int w = (screen.width + scale - 1) / scale, h = (screen.height + scale - 1) / scale;
-        if (picture == null || picture.width != w || picture.height != h) {
-            if (picture != null) picture.delete();
-            picture = new Target(w, h, GL11.GL_NEAREST, GL30.GL_RGBA16F, GL30.GL_RG32F);
-        }
+    /** This frame's map of the clouds, for them and for {@link CloudShadows}. Returns the height its heights count from. */
+    static double mapNow(Frame f) throws IOException {
+        if (map == null) map = new CloudProgram("map");
+        if (current == null) current = new Target(SIZE, SIZE, GL11.GL_LINEAR, GL30.GL_RGBA16F, GL30.GL_RGBA16F, GL30.GL_RGBA16F);
         prepare(f.modelView, f.projection);
-
         begin();
         RenderSystem.disableBlend();
         // Heights near the camera are small numbers in the map, so they keep their precision.
         double refY = f.base.at(f.camera.x, f.camera.z);
         int fx = Math.floorDiv(f.state.x(), CloudMap.CELL) - SIZE / 2, fz = Math.floorDiv(f.state.z(), CloudMap.CELL) - SIZE / 2;
         current.bind();
-        map.use().texture("OldMap", oldMap).texture("NewMap", newMap).texture("BaseTex", f.baseTexture)
+        map.use().texture("OldMap", oldMap).texture("NewMap", newMap).texture("BaseTex", f.baseTexture).texture("RainTex", f.rain == null ? 0 : f.rain.texture).texture("FogTex", f.fog == null ? 0 : f.fog.texture)
                 .set("Morph", f.morph).set("RefY", (float) refY).set("FirstColumn", Math.floorMod(fx, SIZE), Math.floorMod(fz, SIZE))
                 .set("BaseAt", (float) (((fx + 0.5) * CloudMap.CELL + f.offsetX - f.base.originX()) / CloudField.STEP),
                         (float) (((fz + 0.5) * CloudMap.CELL + f.offsetZ - f.base.originZ()) / CloudField.STEP))
                 .draw();
+        return refY;
+    }
+
+    static int map() {
+        return current.textures[0];
+    }
+
+    /** The game's depth before water and glass, as of this frame's {@link #mapNow}. */
+    static int solidDepth() {
+        return solid.getDepthTextureId();
+    }
+
+    /** Marches the clouds into their picture. Leaves the framebuffer {@code outer} bound. */
+    static void paint(Frame f, Light real, int outer) throws IOException {
+        RenderTarget screen = screenSource.get();
+        CloudConfig.Quality q = quality.get();
+        int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+        if (march == null) {
+            coarse = new CloudProgram("coarse");
+            march = new CloudProgram("march");
+        }
+        if (squares == null) {
+            squares = new Target(COARSE, COARSE, GL11.GL_NEAREST, GL30.GL_RG32F);
+        }
+        scale = q == CloudConfig.Quality.MEDIUM && (tune() & 16) == 0 ? 2 : q.scale;
+        int w = (screen.width + scale - 1) / scale, h = (screen.height + scale - 1) / scale;
+        if (picture == null || picture.width != w || picture.height != h) {
+            if (picture != null) picture.delete();
+            picture = new Target(w, h, GL11.GL_NEAREST, GL30.GL_RGBA16F, GL30.GL_RG32F, GL30.GL_RGBA16F);
+        }
+        double refY = mapNow(f);
         squares.bind();
         coarse.use().texture("Map", current.textures[0]).draw();
 
         // For a pack the picture holds sunlight and sky light apart, and the pack says what colours they have.
-        Light l = f.pack ? PLAIN : light(level, f.partial);
+        Light l = f.pack ? PLAIN : real;
         float[] fog = RenderSystem.getShaderFogColor();
         picture.bind();
-        march.use().texture("Map", current.textures[0]).texture("Coarse", squares.textures[0]).texture("SceneDepth", solid.getDepthTextureId())
+        float top = -1e9f;
+        if (f.rain != null) for (float y : f.base.heights()) top = Math.max(top, y);
+        double[] slant = f.rain == null ? new double[2] : f.rain.slant;
+        march.use().texture("Rain", current.textures[1]).set("RainSteps", f.rain == null ? 0 : q.rainSteps).set("RainTop", (float) (top + 60 - refY))
+                .set("Slant", (float) slant[0], (float) slant[1]).set("Fallen", f.rain == null ? 0 : (float) (f.rain.seconds * RAIN_SPEED % 1));
+        march.set("Glows", f.glow == null ? 0 : f.glow.count);
+        if (f.glow != null) for (int i = 0; i < f.glow.count; i++)
+            march.set("GlowPlace[" + i + "]", f.glow.places[i * 4], f.glow.places[i * 4 + 1], f.glow.places[i * 4 + 2], f.glow.places[i * 4 + 3]).set("GlowBright[" + i + "]", f.glow.bright[i]);
+        march.set("Bow", f.rain == null || f.pack ? 0 : f.rain.bow).set("BowAt", Rainbow.VIOLET, Rainbow.RED, Rainbow.RED_2, Rainbow.VIOLET_2);
+        march.set("Open", PrecipLook.outdoors(f.open), PrecipLook.clearRoom(f.open));
+        march.texture("Fog", current.textures[2]).set("FogSteps", f.fog == null ? 0 : q.rainSteps).set("FogTop", f.fog == null ? 0 : (float) (f.fog.top - refY)).set("Drift", f.fog == null ? 0 : (float) (f.fog.seconds / 500 % 1));
+        march.texture("Map", current.textures[0]).texture("Coarse", squares.textures[0]).texture("SceneDepth", solid.getDepthTextureId())
                 .texture("DhDepthTex", DhClouds.texture()).texture3D("Noise", noise)
                 .set("GameDepth", GAME).set("DhDepth", DhClouds.terms()).set("FromClip", FROM_CLIP).set("ClipW", CLIP_W)
                 .set("Camera", wrap(f.camera.x - f.offsetX), (float) (f.camera.y - refY), wrap(f.camera.z - f.offsetZ))
                 .set("Range", Math.min(f.range, CloudMap.SPAN / 2f - 200)).set("Scale", scale).set("Steps", q.steps).set("LightSteps", q.lightSteps).set("Tune", tune())
-                .set("LightDir", light(level, f.partial).dir).set("LightColor", l.color).set("SkyColor", l.sky).set("HazeColor", fog[0], fog[1], fog[2]).set("Pack", f.pack ? 1 : 0)
+                .set("LightDir", real.dir).set("LightColor", l.color).set("SkyColor", l.sky).set("HazeColor", fog[0], fog[1], fog[2]).set("Pack", f.pack ? 1 : 0)
                 .draw();
         end(program, outer, screen);
     }
 
-    private static float wrap(double v) {
+    /** Tells a program what {@link #view} worked out. */
+    static CloudProgram place(CloudProgram p) {
+        return p.set("GameDepth", GAME).set("FromClip", FROM_CLIP).set("ClipW", CLIP_W);
+    }
+
+    static float wrap(double v) {
         return (float) (v - Math.floor(v / CloudMap.SPAN) * CloudMap.SPAN);
     }
 
     /** Part 1 before water and glass, part 2 after. Draws into the framebuffer that is bound. */
     static void compose(int part) {
-        RenderTarget screen = Minecraft.getInstance().getMainRenderTarget();
+        RenderTarget screen = screenSource.get();
         if (solid.width != screen.width || solid.height != screen.height) return;
         int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM), outer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         if (part == 2) {
@@ -272,7 +326,7 @@ final class VolumetricClouds {
         begin();
         RenderSystem.enableBlend();
         RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ZERO, GlStateManager.DestFactor.ONE);
-        compose.use().texture("Cloud", picture.textures[0]).texture("Place", picture.textures[1]).texture("SceneDepth", solid.getDepthTextureId())
+        compose.use().texture("Cloud", picture.textures[0]).texture("Place", picture.textures[1]).texture("Rain", picture.textures[2]).texture("SceneDepth", solid.getDepthTextureId())
                 .texture("NowDepth", (part == 2 ? all : solid).getDepthTextureId()).texture("DhDepthTex", DhClouds.texture())
                 .set("GameDepth", GAME).set("DhDepth", DhClouds.terms()).set("FromClip", FROM_CLIP).set("ClipW", CLIP_W)
                 .set("Scale", scale).set("Part", part).draw();
@@ -283,7 +337,7 @@ final class VolumetricClouds {
 
     /** Everything in one go, coloured by the pack: see {@link PackClouds}. Draws into the framebuffer that is bound. */
     static void composeIntoPack(int lit, int shaded, RenderTarget blocky, float inside, float insideShade) {
-        RenderTarget screen = Minecraft.getInstance().getMainRenderTarget();
+        RenderTarget screen = screenSource.get();
         if (solid.width != screen.width || solid.height != screen.height) return;
         int outer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         all = copyDepth(all, screen);
@@ -296,7 +350,7 @@ final class VolumetricClouds {
         RenderSystem.enableBlend();
         RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
         compose.use().texture("Cloud", blocky == null ? picture.textures[0] : blocky.getColorTextureId())
-                .texture("Place", blocky == null ? picture.textures[1] : blocky.getDepthTextureId()).texture("SceneDepth", solid.getDepthTextureId())
+                .texture("Place", blocky == null ? picture.textures[1] : blocky.getDepthTextureId()).texture("Rain", blocky == null ? picture.textures[2] : 0).texture("SceneDepth", solid.getDepthTextureId())
                 .texture("NowDepth", all.getDepthTextureId()).texture("DhDepthTex", DhClouds.texture()).texture("Lit", lit).texture("Shaded", shaded)
                 .set("GameDepth", GAME).set("DhDepth", DhClouds.terms()).set("FromClip", FROM_CLIP).set("ClipW", CLIP_W)
                 .set("Scale", scale).set("Part", 0).set("Blocky", blocky == null ? 0 : 1).set("Inside", inside, insideShade).draw();
@@ -308,8 +362,10 @@ final class VolumetricClouds {
         GlStateManager._glBindVertexArray(0);
     }
 
-    private static void begin() {
+    /** Ready for full-screen passes. */
+    static void begin() {
         BufferUploader.reset();
+        if (vao == 0) vao = GlStateManager._glGenVertexArrays();
         GlStateManager._glBindVertexArray(vao);
         RenderSystem.disableDepthTest();
         RenderSystem.depthMask(false);
@@ -326,7 +382,21 @@ final class VolumetricClouds {
         RenderSystem.enableCull();
     }
 
-    private static RenderTarget copyDepth(RenderTarget to, RenderTarget screen) {
+    private static RenderTarget now;
+
+    /**
+     * A copy of the depth of everything drawn so far, water too, for a pass that fades where it meets something: the
+     * depth it is tested against can't be read as well. {@code terms} gets how to read it, see {@link CloudLayer#depthTerms}.
+     */
+    public static int depthNow(Matrix4f projection, float[] terms) {
+        int outer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        now = copyDepth(now, screenSource.get());
+        GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, outer);
+        CloudLayer.depthTerms(projection, terms);
+        return now.getDepthTextureId();
+    }
+
+    static RenderTarget copyDepth(RenderTarget to, RenderTarget screen) {
         if (to == null) to = new TextureTarget(screen.width, screen.height, true, Minecraft.ON_OSX);
         if (screen.isStencilEnabled() && !to.isStencilEnabled()) to.enableStencil();
         if (to.width != screen.width || to.height != screen.height) to.resize(screen.width, screen.height, Minecraft.ON_OSX);
@@ -335,16 +405,21 @@ final class VolumetricClouds {
     }
 
     /** Where the light comes from, its colour, and the light of the sky. */
-    record Light(float[] dir, float[] color, float[] sky) {}
+    public record Light(float[] dir, float[] color, float[] sky) {}
 
     private static final Light PLAIN = new Light(null, new float[] {1, 0, 0}, new float[] {0, 1, 0});
 
-    static Light light(ClientLevel level, float partial) {
-        float angle = level.getTimeOfDay(partial) * Mth.TWO_PI, up = Mth.cos(angle), east = -Mth.sin(angle);
+    public static Light light(ClientLevel level, float partial) {
+        return light(level.getTimeOfDay(partial), level.getMoonBrightness());
+    }
+
+    /** @param time time of day, 0..1 from noon */
+    static Light light(float time, float moon) {
+        float angle = time * Mth.TWO_PI, up = Mth.cos(angle), east = -Mth.sin(angle);
         float day = step(-0.18f, 0.22f, up), high = step(0.02f, 0.45f, up), glow = step(-0.22f, 0, up) * (1 - step(0.05f, 0.4f, up));
         // Below the horizon the sun still lights clouds for a while; then the moon takes over while both are faint.
         boolean sun = up > -0.16f;
-        float strength = sun ? step(-0.16f, 0.08f, up) : 0.13f * step(0.16f, 0.35f, -up) * (0.35f + 0.65f * level.getMoonBrightness());
+        float strength = sun ? step(-0.16f, 0.08f, up) : 0.13f * step(0.16f, 0.35f, -up) * (0.35f + 0.65f * moon);
         float y = Math.max(0.1f, Math.abs(up)), x = sun ? east : -east, len = Mth.sqrt(x * x + y * y);
         float[] color = sun ? new float[] {1.25f * strength, Mth.lerp(high, 0.52f, 1.2f) * strength, Mth.lerp(high, 0.25f, 1.12f) * strength}
                 : new float[] {0.75f * strength, 0.9f * strength, 1.3f * strength};

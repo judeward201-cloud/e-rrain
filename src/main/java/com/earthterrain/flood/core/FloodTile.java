@@ -29,7 +29,6 @@ final class FloodTile {
 
     /** Everything on the faces between cells: face k lies west (u, tx) or north (v, tz) of cell k. */
     static final class Flow {
-        final int[] water = new int[CELLS];
         /** Speed through the face in blocks a second, positive to the east and south. */
         final float[] u = new float[CELLS], v = new float[CELLS];
         /** Water that went through in the last step, as depth of one cell. */
@@ -38,6 +37,8 @@ final class FloodTile {
 
     /** The flow now and the room for the next step's; null while the tile sleeps. */
     Flow now, next;
+    /** The step writes the new water here. */
+    int[] nextWater;
     /** Steps in a row in which nothing worth mentioning moved. */
     int quiet;
     /** Set by the step: the largest flow counts as movement; any water left. */
@@ -64,16 +65,20 @@ final class FloodTile {
         if (now != null) return;
         now = new Flow();
         next = new Flow();
+        nextWater = new int[CELLS];
     }
 
     void sleep() {
         now = next = null;
+        nextWater = null;
         need = 0;
     }
 
     /** Takes over the result of the step. */
     void swap() {
-        System.arraycopy(next.water, 0, water, 0, CELLS);
+        int[] w = water;
+        water = nextWater;
+        nextWater = w;
         Flow f = now;
         now = next;
         next = f;

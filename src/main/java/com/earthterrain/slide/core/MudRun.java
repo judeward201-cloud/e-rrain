@@ -9,8 +9,8 @@ import java.util.Arrays;
  * friction and stiffness, and once moving keeps its speed. Blocks are never made or lost: heights and mud are counted in whole {@link #UNIT}s,
  * and {@link #change} gives whole blocks that add up to exactly nothing. The same slide always runs the same way.
  *
- * <p>It only says where the ground goes; it changes no block. River and lake beds count as ground: the mud pushes the water aside, which is
- * for the flood simulation to work out.
+ * <p>It only says where the ground goes; it changes no block. Where the land is {@link Land#firm} (builds that must stay, rivers
+ * and lakes) nothing breaks off and the mud stops as at a wall.
  */
 public final class MudRun {
     /** The land, by column. */
@@ -18,6 +18,11 @@ public final class MudRun {
     public interface Land {
         /** Y of the highest natural ground block. */
         int height(int x, int z);
+
+        /** Whether the ground of a column stays as it is and stops the mud. */
+        default boolean firm(int x, int z) {
+            return false;
+        }
     }
 
     /** Parts of a block that heights are counted in. */
@@ -33,13 +38,17 @@ public final class MudRun {
     static final double TEARS = 5, TEAR_RATE = 0.02, TEAR_DEEP = 1.5;
     /** All it picks up on its way is at most this share of what broke off. */
     static final double TEAR_MOST = 0.6;
+    /** How high firm ground stands in the mud's way, blocks. */
+    private static final int WALL = 100;
     /** Mud thinner than this (blocks) does not count as reaching a place. */
     static final double TRACE = 0.1;
 
     /** Lowest corner of the grid (blocks), blocks per cell, cells per side. */
     public final int x0, z0, cell, n;
-    private final int[] before, ground, mud;
-    private final float[] u, v, un, vn;
+    private final boolean[] firm;
+    final int[] before, ground, mud;
+    final float[] u, v;
+    private final float[] un, vn;
     private final int[] qu, qv;
     private final float[] deepest, fastest;
     private final int[] torn;
@@ -65,10 +74,16 @@ public final class MudRun {
         int c2 = n * n;
         before = new int[c2]; ground = new int[c2]; mud = new int[c2]; torn = new int[c2];
         u = new float[c2]; v = new float[c2]; un = new float[c2]; vn = new float[c2]; qu = new int[c2]; qv = new int[c2];
-        deepest = new float[c2]; fastest = new float[c2];
+        deepest = new float[c2]; fastest = new float[c2]; firm = new boolean[c2];
         for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) {
             long sum = 0;
-            for (int b = 0; b < cell; b++) for (int a = 0; a < cell; a++) sum += land.height(x0 + i * cell + a, z0 + j * cell + b);
+            boolean wall = false;
+            for (int b = 0; b < cell; b++) for (int a = 0; a < cell; a++) {
+                sum += land.height(x0 + i * cell + a, z0 + j * cell + b);
+                wall |= land.firm(x0 + i * cell + a, z0 + j * cell + b);
+            }
+            firm[j * n + i] = wall;
+            if (wall) sum += WALL * (long) (cell * cell);
             before[j * n + i] = ground[j * n + i] = (int) (sum * UNIT / (cell * cell));
         }
         rub = Grid.lerp(RUB_DRY, RUB_WET, Grid.smoothstep(0.3, 1, s.wet()));
@@ -92,8 +107,8 @@ public final class MudRun {
                 Double w = thick.get((long) (ci + (k & 1)) << 32 ^ (cj + (k >> 1)) & 0xFFFFFFFFL);
                 if (w != null) t += w * ((k & 1) == 0 ? 1 - fx : fx) * (k >> 1 == 0 ? 1 - fz : fz);
             }
-            if (t < 0.25) continue;
             int d = (int) (t * UNIT), c = j * n + i;
+            if (t < 0.25 || firm[c]) continue;
             ground[c] -= d;
             mud[c] = d;
             broke += d;

@@ -14,7 +14,7 @@ class VolcanoesTest {
     void standOnMeltAndAreRare() {
         for (long seed : SEEDS) {
             WorldNoise wn = new WorldNoise(seed, S);
-            List<Volcanoes.Volcano> all = wn.volcanoes.in(-50000, -50000, 50000, 50000).stream().filter(v -> !v.sea()).toList();
+            List<Volcanoes.Volcano> all = wn.volcanoes.in(-50000, -50000, 50000, 50000).stream().filter(v -> !v.sea() && v.source() != Volcanoes.Source.HOTSPOT).toList();
             assertTrue(all.size() >= 4 && all.size() <= 30, seed + ": " + all.size() + " volcanoes in 100 km squared");
             for (Volcanoes.Volcano v : all) {
                 double[] p = RangeField.beltCoords(wn, v.x(), v.z());
@@ -113,6 +113,82 @@ class VolcanoesTest {
             assertEquals(plate, wn.plates.plateAt(q[0], q[1]));
             assertTrue(len > 1500 && len < 6000, "gap " + len);
             assertTrue((dx * d[0] + dz * d[1]) / (len * Math.hypot(d[0], d[1])) > 0.8, "off the drift: " + a + " " + b);
+        }
+    }
+
+    private static List<Volcanoes.Volcano> landHotspots(WorldNoise wn, double x0, double z0, double x1, double z1) {
+        return wn.volcanoes.in(x0, z0, x1, z1).stream().filter(v -> !v.sea() && v.source() == Volcanoes.Source.HOTSPOT).toList();
+    }
+
+    /** G4.1.1.4: at most one line per 200 x 200 km of land, far from plate borders, on dry ground that is not high; older along the drift. */
+    @Test
+    void hotspotsUnderLandAreFewAndFarFromBorders() {
+        int lines = 0;
+        double land = 0;
+        for (long seed : SEEDS) {
+            WorldNoise wn = new WorldNoise(seed, S);
+            int half = 2 * Volcanoes.LAND_CELL;
+            for (int z = -half; z < half; z += 8192) for (int x = -half; x < half; x += 8192) if (Terrain.ground(wn, S, x, z, 0) > 0) land += 8.192 * 8.192;
+            Volcanoes.Volcano last = null;
+            List<Volcanoes.Volcano> line = new java.util.ArrayList<>(), youngest = new java.util.ArrayList<>();
+            java.util.Set<Long> keys = new java.util.HashSet<>();
+            for (Volcanoes.Volcano v : landHotspots(wn, -half, -half, half, half)) {
+                assertTrue(v.key() >>> 56 >= 64 && keys.add(v.key()), "number not its own: " + v);
+                double[] p = RangeField.beltCoords(wn, v.x(), v.z());
+                assertTrue(wn.plates.borderDistance(p[0], p[1]) >= Volcanoes.LAND_BORDER, "near a border: " + v);
+                assertTrue(v.base() >= Volcanoes.GROUND_LO && v.base() <= Volcanoes.GROUND_HI, "ground under " + v);
+                for (int k = 0; k < 24; k++) {
+                    double a = k * Math.PI / 12, r = v.radius() * Volcanoes.LAND_DRY;
+                    assertTrue(Terrain.ground(wn, S, v.x() + r * Math.cos(a), v.z() + r * Math.sin(a), 0) > 0, "at the coast: " + v);
+                }
+                double[] d = wn.plates.drift(wn.plates.plateAt(p[0], p[1]), p[0], p[1]);
+                double gap = last == null ? 1e9 : Math.hypot(v.x() - last.x(), v.z() - last.z());
+                if (gap > 40000) { // the first of another line
+                    lines++;
+                    standsWell(wn, line);
+                    line.clear();
+                    for (Volcanoes.Volcano o : youngest) assertTrue(Math.hypot(o.x() - v.x(), o.z() - v.z()) > 50000, "two lines close together: " + o + " " + v);
+                    youngest.add(v);
+                }
+                else {
+                    assertTrue(v.age() > last.age() && gap > 2500, "not older or too close: " + last + " " + v);
+                    assertTrue(((v.x() - last.x()) * d[0] + (v.z() - last.z()) * d[1]) / (gap * Math.hypot(d[0], d[1])) > 0.7, "off the drift: " + last + " " + v);
+                }
+                last = v;
+                line.add(v);
+            }
+            standsWell(wn, line);
+        }
+        assertTrue(lines >= 3 && lines <= land / 40000, lines + " lines on " + land + " km2 of land");
+    }
+
+    /** A line neither closes a valley nor stands in a wide old hollow, where the plan's rivers run straight (seed 42 -162193, -342595 did: 48 km2). */
+    private static void standsWell(WorldNoise wn, List<Volcanoes.Volcano> line) {
+        if (line.isEmpty()) return;
+        double[] hollow = wn.volcanoes.hollows(line.toArray(new Volcanoes.Volcano[0]));
+        assertTrue(hollow[0] <= Volcanoes.LAND_DAMMED, "closes a valley: " + line);
+        assertTrue(hollow[1] <= Volcanoes.LAND_HOLLOW, "in a hollow of " + hollow[1] + " km2: " + line);
+    }
+
+    /** The same volcanoes and the same ground, whichever square asks, and nothing but them is new. */
+    @Test
+    void hotspotsUnderLandChangeNothingElse() {
+        for (long seed : SEEDS) {
+            WorldNoise wn = new WorldNoise(seed, S), fresh = new WorldNoise(seed, S);
+            int half = 160000;
+            List<Volcanoes.Volcano> all = wn.volcanoes.in(-half, -half, half, half), hot = landHotspots(wn, -half, -half, half, half);
+            Volcanoes.LAND_HOTSPOTS = false;
+            try {
+                assertEquals(new WorldNoise(seed, S).volcanoes.in(-half, -half, half, half), all.stream().filter(v -> !hot.contains(v)).toList());
+            } finally {
+                Volcanoes.LAND_HOTSPOTS = true;
+            }
+            java.util.Set<Volcanoes.Volcano> pieces = new java.util.HashSet<>();
+            for (int z = half - 8192; z >= -half - 8192; z -= 8192) for (int x = half - 8192; x >= -half - 8192; x -= 8192)
+                for (Volcanoes.Volcano v : landHotspots(fresh, Math.max(x, -half), Math.max(z, -half), x + 8192, z + 8192)) assertTrue(pieces.add(v), "twice: " + v);
+            assertEquals(new java.util.HashSet<>(hot), pieces);
+            for (Volcanoes.Volcano v : hot) for (int k = -60; k <= 60; k++)
+                assertEquals(Terrain.heightAt(wn, S, v.x() + k * 150, v.z() + k * 40, 0), Terrain.heightAt(fresh, S, v.x() + k * 150, v.z() + k * 40, 0));
         }
     }
 

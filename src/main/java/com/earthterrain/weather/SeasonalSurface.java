@@ -1,5 +1,6 @@
 package com.earthterrain.weather;
 
+import com.earthterrain.volcano.run.Flows;
 import com.earthterrain.weather.core.BuriedColumns;
 import com.earthterrain.weather.core.ClearedColumns;
 import com.earthterrain.weather.core.GroundSnow;
@@ -152,7 +153,8 @@ public final class SeasonalSurface {
                 level.setBlockAndUpdate(below, Blocks.WATER.defaultBlockState());
             }
         } else if (ground.getBlock() instanceof LiquidBlock && ground.getFluidState().is(Fluids.WATER)
-                && SurfaceWeather.freezes(w) && level.getBrightness(LightLayer.BLOCK, below) < 10 && atEdge(level, below)) {
+                && SurfaceWeather.freezes(w) && level.getBrightness(LightLayer.BLOCK, below) < 10 && atEdge(level, below)
+                && !Flows.warm(ChunkPos.asLong(below), level.getGameTime())) {
             level.setBlockAndUpdate(below, Blocks.ICE.defaultBlockState());
         }
     }
@@ -290,6 +292,19 @@ public final class SeasonalSurface {
         int now = at.is(Blocks.SNOW) ? at.getValue(SnowLayerBlock.LAYERS) : 0, then = GroundSnow.afterSkip(now, s, order, holds, max);
         if (then > now) column(level, chunk, pos, then, 0, GroundSnow.MOST);
         else if (then < now) column(level, chunk, pos, 0, now - then, 0);
+    }
+
+    /**
+     * One layer more of drifted snow (G2.5.1.3) at the first free block of a column, if it freezes there and less lies than {@code target} says for a deepest drift
+     * of so many layers. By the same rules as all snow of the weather, so it buries plants, spares crops, and melts and comes back like the rest.
+     */
+    public static boolean drift(ServerLevel level, LevelChunk chunk, BlockPos pos, SurfaceWeather.Column weather, java.util.function.IntUnaryOperator target) {
+        if (!WeatherConfig.seasonalSnow() || weather.tempC() > 0) return false;
+        int to = target.applyAsInt(Math.min(GroundSnow.MOST, 2 * WeatherConfig.maxSnowLayers()));
+        if (to <= 0) return false;
+        BlockState before = chunk.getBlockState(pos);
+        column(level, chunk, pos, to, 0, 1);
+        return chunk.getBlockState(pos) != before;
     }
 
     /** One place where snow can lie: grows toward {@code target}, or loses {@code gone} layers. */

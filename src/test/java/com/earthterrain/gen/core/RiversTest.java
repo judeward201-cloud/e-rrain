@@ -71,4 +71,31 @@ class RiversTest {
         double[] cliff = Rivers.solve(next, new double[]{160, 160, 160, 160, 100}, len, P, 0.8, 8, null, null, 1.6, 24);
         assertEquals(136, cliff[3], 1e-9, "never cut more than deepCut");
     }
+
+    /** G1.9.43: a hillside falling 2.4 a block for 120 blocks took the whole 24-deep cut and was as steep as before, only in a trench. */
+    @Test
+    void longSteepHillsideIsNotCutToATrench() {
+        int[] next = {1, 2, -1};
+        double[] cap = new double[3 * KP], len = lengths(3, 10);
+        for (int e = 0; e < 3; e++) for (int k = 0; k < KP; k++) cap[e * KP + k] = 100 + 24 * (P * (2 - e) + P - k) + (k % 2) * 6; // uneven ground
+        double[] lv = Rivers.solve(next, cap, len, P, 0.8, 8, null, null, 1.6, 24);
+        assertNetwork(next, cap, lv);
+        double most = 0, was = 0;
+        double[] shallow = Rivers.solve(next, cap, len, P, 0.8, 8);
+        for (int e = 0; e < 3; e++) for (int k = 0; k < P; k++) {
+            assertTrue(cap[e * KP + k] - lv[e * KP + k] <= 16, "cut " + (cap[e * KP + k] - lv[e * KP + k]) + " deep at " + e + "," + k);
+            most = Math.max(most, lv[e * KP + k] - lv[e * KP + k + 1]);
+            was = Math.max(was, shallow[e * KP + k] - shallow[e * KP + k + 1]);
+        }
+        assertTrue(most <= was + 1e-9, "no steeper than with the shallow cut: " + most + ", " + was);
+        double rule = Rivers.HOPELESS, deepest = 0;
+        try {
+            Rivers.HOPELESS = 99;
+            double[] trench = Rivers.solve(next, cap, len, P, 0.8, 8, null, null, 1.6, 24);
+            for (int i = 0; i < cap.length; i++) deepest = Math.max(deepest, cap[i] - trench[i]);
+        } finally {
+            Rivers.HOPELESS = rule;
+        }
+        assertTrue(deepest > 22, "without the rule it is cut to the full depth: " + deepest);
+    }
 }

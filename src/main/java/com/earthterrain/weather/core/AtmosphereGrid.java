@@ -104,7 +104,7 @@ public final class AtmosphereGrid {
         pSnap = new float[c]; pTrend = new float[c];
         scratch = new float[c]; scratch2 = new float[c];
         fLift = new float[c]; fTemp = new float[c]; fInstab = new float[c]; fSquall = new float[c];
-        usualSlope = new float[c]; usualConv = new float[c]; trough = new float[c];
+        usualSlope = new float[c]; usualConv = new float[c]; usualDrop = new float[c]; trough = new float[c];
         originX = Math.floorDiv(centreX, cs) * cs - n / 2 * cs;
         originZ = Math.floorDiv(centreZ, cs) * cs - n / 2 * cs;
         for (int k = 0; k < c; k++) loadClimate(k);
@@ -131,7 +131,7 @@ public final class AtmosphereGrid {
         int c = n * n;
         scratch = new float[c]; scratch2 = new float[c];
         fLift = new float[c]; fTemp = new float[c]; fInstab = new float[c]; fSquall = new float[c];
-        usualSlope = new float[c]; usualConv = new float[c]; trough = new float[c];
+        usualSlope = new float[c]; usualConv = new float[c]; usualDrop = new float[c]; trough = new float[c];
         jet = o.jet; jetU = o.jetU; jetV = o.jetV; jetS = o.jetS; // never changed in place
         jetDay = o.jetDay; jetOX = o.jetOX; jetOZ = o.jetOZ; jetFor = o.jetFor;
         if (o.parent == null) lows.addAll(copies(o.activeLows()));
@@ -204,13 +204,11 @@ public final class AtmosphereGrid {
         return cTemp[k] + seasonalAmp(k) * s;
     }
 
-    /** How well slopes, converging wind and warm ground lift the air in settled weather (1 = as well as in a low or trough). */
-    static final double SETTLED = 0.05;
     /** Föhn dries the air down to this share of its normal humidity, no further: without a floor, hilly regions dried out for good. */
     static final double FOEHN_DRY = 0.85;
 
     private double climateHumidity(int k, double d) {
-        double rh = clamp(0.5 + 0.4 * cRain[k], 0.3, 0.95);
+        double rh = clamp(0.45 + 0.4 * cRain[k], 0.3, 0.95);
         return qs(climateTemp(k, d)) * rh;
     }
 
@@ -339,6 +337,7 @@ public final class AtmosphereGrid {
         double wt = caughtUp(dt, WIND_LAG), fc = caughtUp(dt, 120);
 
         computeFronts();
+        refreshUsual(d);
 
         // 1-2. Sunlight, relaxation toward the seasonal climate, föhn and katabatic effects.
         double meanT = 0;
@@ -346,10 +345,11 @@ public final class AtmosphereGrid {
             double tClim = climateTemp(k, d);
             double speed = Math.hypot(u[k], v[k]);
             double dot = u[k] * gradX[k] + v[k] * gradZ[k];
+            double drop = -dot - usualDrop[k]; // how fast the air comes down a slope beyond what is usual here
             double target = tClim;
             target += diurnalSwing(k, diur) + fTemp[k];
             if (!cWater[k]) {
-                if (dot < -0.02) target += Math.min(6, -dot * 60);                       // föhn: descending air warms
+                if (drop > 0.02) target += Math.min(6, drop * 60);                       // föhn: descending air warms
                 if (night && valley[k] < -20 && speed < 0.4) target -= Math.min(6, -valley[k] / 40); // katabatic pooling
             }
             double tau = (cWater[k] ? 0.15 : 0.1) * Season.DAY_SECONDS;
@@ -358,7 +358,7 @@ public final class AtmosphereGrid {
             tUp[k] += (float) ((upTarget - tUp[k]) * Math.min(1, dt / Season.DAY_SECONDS));
             double qTau = 3 * Season.DAY_SECONDS;
             q[k] += (float) ((climateHumidity(k, d) - q[k]) * Math.min(1, dt / qTau));
-            if (!cWater[k] && dot < -0.02 && q[k] > FOEHN_DRY * climateHumidity(k, d)) q[k] *= (float) Math.max(0.9, 1 - dt / 600 * 0.2);        // föhn dries
+            if (!cWater[k] && drop > 0.02 && q[k] > FOEHN_DRY * climateHumidity(k, d)) q[k] *= (float) Math.max(0.9, 1 - dt / 600 * 0.2);        // föhn dries
             // 9. Sea-surface temperature lags the air by weeks.
             if (cWater[k]) {
                 // The 20-day relaxation itself lags ~1/7 year behind this target: warmest just after summer.
@@ -382,7 +382,6 @@ public final class AtmosphereGrid {
         double ang = Math.toRadians(settings.coriolisDeg()) * settings.spin();
         double ca = Math.cos(ang), sa = Math.sin(ang);
         refreshJet(d);
-        refreshUsual(d);
         refreshTroughs(d);
         for (int k = 0; k < c; k++) {
             int i = k % n, j = k / n;
@@ -433,8 +432,8 @@ public final class AtmosphereGrid {
             if (cWater[k]) evap = Math.max(0, 0.85 * qs(sst[k]) - q[k]) * (0.3 + speed) * 0.15;
             // Frozen ground gives no evaporation, so high cold ranges dried to ~25% humidity and hardly ever snowed
             // (G2.1.28): the climate's humidity there, set at its mean temperature, is ~25% of what the air holds. Up high,
-            // moist air crossing aloft and snow turning to vapour keep it near HIGH_COLD_RH.
-            else if (t[k] < -2) evap = Math.max(0, HIGH_COLD_RH * sat0 - q[k]) * HIGH_COLD_MOISTEN * highFactor(k);
+            // moist air crossing aloft and snow turning to vapour keep it near HIGH_COLD_RH, less where the climate is dry (rain shadow, G2.1.31).
+            else if (t[k] < -2) evap = Math.max(0, Math.min(HIGH_COLD_RH, 0.4 + 0.7 * cRain[k]) * sat0 - q[k]) * HIGH_COLD_MOISTEN * highFactor(k);
             else evap = Math.max(0, sat0 - q[k]) * (0.6 * soil[k] + 0.4 * cForest[k]) * 0.3 * (1 - 0.8 * (1 - clamp(cRain[k] / 0.4, 0, 1)));
             q[k] += (float) (evap * dt / Season.DAY_SECONDS);
 
@@ -453,10 +452,11 @@ public final class AtmosphereGrid {
                 if (l.tropical) trop += l.depth * gauss(x - l.x, z - l.z, 0.7 * l.radius);
             }
             double tropInstab = Math.min(TROPICAL_INSTAB_MAX, TROPICAL_INSTAB * trop);
-            // Between lows and troughs the air sinks slowly, so a slope, a convergence line or a hot afternoon alone seldom rains there.
-            double restless = SETTLED + (1 - SETTLED) * Math.max(trough[k], Math.min(1, near / 5));
-            // Convection fires with daytime heating over land; over water it stays weaker.
-            double convective = cWater[k] ? 0.6 : 0.5 + 0.8 * Math.max(0, diur);
+            // Between lows and troughs the air sinks slowly, so a slope, a convergence line or a hot afternoon alone makes no rain there.
+            double restless = Math.max(trough[k], Math.min(1, near / 5));
+            // Convection fires with daytime heating over land; the sea is wet and warm from below day and night, so under a trough
+            // or low it makes showers at any hour (at 0.6 cold seas got half their rain, G2.1.31).
+            double convective = cWater[k] ? 1.5 : 0.5 + 0.8 * Math.max(0, diur);
             double liftCool = clamp(restless * (Math.min(5, orog * 50) + Math.min(4, Math.max(0, -div - usualConv[k]) * 8) + 0.6 * instab[k] * convective) + TROUGH_LIFT * trough[k] + LOW_LIFT * system + fLift[k], 0, 25);
             // Added after the lift: the core already rains hard, this only builds the towers and the thunder.
             instab[k] += (float) tropInstab;
@@ -474,8 +474,11 @@ public final class AtmosphereGrid {
             // water cold air holds still falls as frequent light snow (G2.1.28). Lowland snow is left as it was.
             double hf = t[k] < -2 && !cWater[k] ? highFactor(k) : 0;
             thr *= 1 - 0.5 * hf;
-            double pr = Math.max(0, cloud[k] - thr) * 1.5 * (1 + 2 * hf) + (instab[k] > 6 ? Math.max(0, cloud[k] - 0.2) * 0.5 : 0);
-            precip[k] = (float) Math.min(2, pr);
+            double pr = Math.max(0, cloud[k] - thr) * 1.5 * (1 + hf) + (instab[k] > 6 ? Math.max(0, cloud[k] - 0.2) * 0.5 : 0);
+            // Of the water in warm clouds a smaller share reaches the ground: they mix with dry air and carry ice away aloft. Without this
+            // rain followed the water the air holds, and hot land got twice its share, cold sea half (G2.1.31).
+            double fall = Math.max(0, pr * RAIN_YIELD * Math.pow(Math.max(4, sat0), -WARM_LOSS) - DRIZZLE_LOST * Math.min(1, sat0 / 6));
+            precip[k] = (float) Math.min(2, fall);
             // Rain-out uses the uncapped rate: capping it let cloud water pile up without limit under steady lift
             // (50+ g/kg, a cell stuck at maximum rain for days).
             cloud[k] = (float) Math.max(0, cloud[k] - pr * dt / 600);
@@ -530,14 +533,15 @@ public final class AtmosphereGrid {
         return valley[k] < -30 ? friction * 1.2 : friction;
     }
 
-    /** How fast the wind usual for the season climbs the slope of each cell, and how much of it meets there. */
-    final float[] usualSlope, usualConv;
+    /** How fast the wind usual for the season climbs or comes down the slope of each cell, and how much of it meets there. */
+    final float[] usualSlope, usualConv, usualDrop;
     private double usualDay = Double.NaN;
     private int usualOX, usualOZ;
 
     /**
      * The wind this place has in this season without any weather. The rain it brings to its slopes and where it meets is in the climate map
      * already (wetter air there): lifting the air for it once more made it rain on the same cells for months (G2.1.30).
+     * Its föhn is in the climate too: warming lee slopes all year kept ranges 3-4 °C above their climate, and too moist (G2.1.31).
      */
     private void refreshUsual(double d) {
         d = Math.floor(d * 4) / 4; // by the clock, so a copy or a loaded grid gets the same at the same moment
@@ -557,6 +561,7 @@ public final class AtmosphereGrid {
         }
         for (int k = 0; k < c; k++) {
             usualSlope[k] = (float) Math.max(0, us[k] * gradX[k] + vs[k] * gradZ[k]);
+            usualDrop[k] = (float) Math.max(0, -us[k] * gradX[k] - vs[k] * gradZ[k]);
             usualConv[k] = (float) Math.max(0, -across(us, k) - down(vs, k));
         }
     }
@@ -575,9 +580,9 @@ public final class AtmosphereGrid {
     // ---- troughs ----
 
     /** Extra cooling by lift (°C) and extra instability (cold air aloft) in the middle of a trough. */
-    static final double TROUGH_LIFT = 4.5, TROUGH_INSTAB = 2.5;
+    static final double TROUGH_LIFT = 6.5, TROUGH_INSTAB = 5;
     /** Width of the pattern (blocks), its speed (blocks/s; 12 = 14 km a day), and from where in the noise (-1 to 1) a trough begins and is full. */
-    static final double TROUGH_SIZE = 9000, TROUGH_SPEED = 12, TROUGH_FROM = 0.12, TROUGH_FULL = 0.6;
+    static final double TROUGH_SIZE = 9000, TROUGH_SPEED = 12, TROUGH_FROM = 0.58, TROUGH_FULL = 0.75;
 
     /** 0 (settled air, sinking slowly) to 1 (middle of a trough) per cell. */
     final float[] trough;
@@ -652,6 +657,8 @@ public final class AtmosphereGrid {
     static final double TROPICAL_INSTAB = 0.2, TROPICAL_INSTAB_MAX = 7;
     /** Frozen high ground: how fast (per day) its air regains the climate's humidity, and from what height (blocks). */
     static final double HIGH_COLD_MOISTEN = 20, HIGH_FROM = 150, HIGH_COLD_RH = 0.74;
+    /** Rain per g/kg of falling cloud water, how much less of it warm air gives, and the drizzle that dries up on its way down (less in cold air, which takes up little). */
+    static final double RAIN_YIELD = 5, WARM_LOSS = 0.6, DRIZZLE_LOST = 0.06;
     /** Lowest rain threshold, as a share of the warm-air one (cold air holds little water). */
     static final double COLD_THRESHOLD_FLOOR = 0.1;
     /** Seconds the wind takes to follow the pressure field. */
@@ -1063,7 +1070,7 @@ public final class AtmosphereGrid {
     }
 
     /** Cooling by lift near a low's core, °C per hPa of its depth. */
-    static final double LOW_LIFT = 0.25;
+    static final double LOW_LIFT = 0.15;
     /** Days between two new lows on average, the share of them that comes in over the edge, and how evenly the others form (°C of contrast every place counts for). */
     static final double NEW_LOW_DAYS = 0.3, FROM_OUTSIDE = 0.65, EVENLY = 4;
     /** Cells a low may be off the grid: a deep one that vanished at the edge would let the pressure jump over a third of the grid. */

@@ -138,6 +138,14 @@ public final class Gauges {
         return out;
     }
 
+    /** The way of a gauge's river, at most {@code most} cells. */
+    public Place place(Gauge g, int most) {
+        Set<Long> way = new java.util.LinkedHashSet<>(); // regions may disagree at their borders: ends where it would go in a circle
+        int[] at = {Math.floorDiv(g.pourX(), cs), Math.floorDiv(g.pourZ(), cs)};
+        while (at != null && way.size() < most && way.add(Gauge.key(at[0], at[1]))) at = down(at[0], at[1]);
+        return new Place(g, way.stream().mapToLong(Long::longValue).toArray());
+    }
+
     /** Up the main stream to where it has half the water, inside the square. */
     private int[] halfway(int[] from, int i0, int j0, int n) {
         go(from[0], from[1]);

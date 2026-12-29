@@ -30,7 +30,7 @@ param(
     [switch]$NoC2me,               # server: leave C2ME out (to rule it out as a cause)
     [switch]$NoDH,                 # server: leave Distant Horizons out
     [string[]]$ExtraMods,          # server: more mod jars for this run (full paths, e.g. Sable from one of the user's instances)
-    [switch]$AllMods,              # server and client: load all of moddev's mods (default: no content mods, see viewer_mods.py)
+    [switch]$AllMods,              # server and client: load all of moddev's mods, the server without client-only ones (default: no content mods, see viewer_mods.py)
     [switch]$Server, [switch]$Client,  # stop: only one of the two (default both); log: which one (default server)
     [int]$Lines = 60,              # log: how many lines to print at most
     [string]$Pattern,              # log: only lines matching this regex
@@ -254,8 +254,13 @@ function Start-TestServer {
     Get-ChildItem "$dir\mods" -Filter *.jar | Remove-Item -Force
     $want = @('mcpfabric-*.jar'); if (-not $NoC2me) { $want += 'c2me-*.jar' }; if (-not $NoDH) { $want += 'DistantHorizons-*.jar' }
     if ($AllMods) {
+        # Sodium and the like crash a dedicated server: viewer_mods.py --server finds them by what their own files say (G5.4.32).
+        $json = & python (Join-Path $PSScriptRoot 'viewer_mods.py') "$BaseInst\minecraft\mods" --server
+        if ($LASTEXITCODE -ne 0 -or -not $json) { throw 'viewer_mods.py failed (see above): server not started.' }
+        $clientOnly = @(($json | ConvertFrom-Json).out.PSObject.Properties | ForEach-Object { $_.Name })
+        if ($clientOnly.Count) { Info "Server without $($clientOnly.Count) client-only mods: $($clientOnly -join ', ')" }
         $skip = @('earth_terrain-*'); if ($NoC2me) { $skip += 'c2me-*' }; if ($NoDH) { $skip += 'DistantHorizons-*' }
-        Get-ChildItem "$BaseInst\minecraft\mods" -File -Filter *.jar | Where-Object { $f = $_.Name; -not ($skip | Where-Object { $f -like $_ }) } | Copy-Item -Destination "$dir\mods\"
+        Get-ChildItem "$BaseInst\minecraft\mods" -File -Filter *.jar | Where-Object { $f = $_.Name; $clientOnly -notcontains $f -and -not ($skip | Where-Object { $f -like $_ }) } | Copy-Item -Destination "$dir\mods\"
     } else { foreach ($w in $want) { Copy-Item (Join-Path $BaseInst "minecraft\mods\$w") "$dir\mods\" } }
     foreach ($m in $ExtraMods) { Copy-Item -LiteralPath $m "$dir\mods\" }
     Write-Utf8 "$dir\config\mcpfabric.config.json" (New-McpfabricConfig (Join-Path $BaseInst 'minecraft\config\mcpfabric.config.json') $p.ServerBridge $p.ServerName "$dir\config\mcpfabric.config.json")

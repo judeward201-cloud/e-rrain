@@ -140,6 +140,7 @@ final class Surface {
 
     /** Null for air: above the ground, and between an overhang and the ground under it. */
     BlockState at(int y) {
+        if (col.blown != 0) return y > col.surfaceY ? null : col.blown == 1 && y > col.surfaceY - LostGround.DEEP ? LostGround.rubble(seed, colX, y, colZ) : strata(y);
         if (col.fallCave) {
             if (col.gap(y)) return null;
             if (y > col.roofLo + 1) return plain(y);

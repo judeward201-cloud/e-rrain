@@ -1,0 +1,5 @@
+{
+  "variants": {
+    "": { "model": "earth_terrain:block/molten_rock" }
+  }
+}

@@ -262,6 +262,13 @@ public final class FloodLand implements FloodGround {
         });
     }
 
+    /** The land is no longer what it was: finished tiles are worked out again when asked for. */
+    void forget() {
+        synchronized (tiles) {
+            tiles.values().removeIf(CompletableFuture::isDone);
+        }
+    }
+
     /** Ends the thread; tiles still asked for never come. Waits a moment for the one being worked out. */
     void close() {
         worker.shutdownNow();

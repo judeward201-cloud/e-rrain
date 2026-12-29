@@ -112,6 +112,28 @@ public final class GameWeather {
         return l != null && l.level == level ? l.weather.thunderAt(pos.getX(), pos.getZ()) : vanilla;
     }
 
+    /** The storm over this place for the hazards (G2.5.1), null without one or outside our overworld. */
+    @Nullable
+    public static SurfaceWeather.Storm stormAt(ServerLevel level, int x, int z) {
+        Live l = live;
+        return l != null && l.level == level ? l.weather.stormAt(x, z) : null;
+    }
+
+    /** The storm over this place if hail falls from it here: below the cloud's top, and not as snow; else null. */
+    @Nullable
+    public static SurfaceWeather.Storm hailAt(ServerLevel level, BlockPos pos) {
+        Live l = live;
+        SurfaceWeather.Storm s = l != null && l.level == level ? l.weather.stormAt(pos.getX(), pos.getZ()) : null;
+        return s != null && s.hail() && kind(l, pos) == PrecipKind.RAIN ? s : null;
+    }
+
+    /** The weather of the last finished step for the hazards (G2.5.1), null outside our overworld or before the first. */
+    @Nullable
+    public static SurfaceWeather.Snapshots over(ServerLevel level) {
+        Live l = live;
+        return l != null && l.level == level ? l.weather : null;
+    }
+
     /** How dark the sky is over this place (0-11, vanilla's skyDarken): a local thunderstorm darkens it as vanilla's would. */
     public static int skyDarken(Level level, BlockPos pos, int vanilla) {
         return level instanceof ServerLevel s && thunderAt(s, pos, false) ? stormDarken(level, vanilla) : vanilla;

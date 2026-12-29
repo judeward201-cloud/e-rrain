@@ -25,7 +25,7 @@ class MixinTargetsTest {
     /** Mixin -> how many calls or fields its injections hit in all. */
     private static final Map<String, Integer> HITS = Map.ofEntries(
             Map.entry("FireBlockMixin", 2), Map.entry("JigsawStructureMixin", 1), Map.entry("LevelMixin", 3),
-            Map.entry("MonsterMixin", 1), Map.entry("ServerLevelMixin", 6), Map.entry("WeatherCheckMixin", 2),
+            Map.entry("MonsterMixin", 1), Map.entry("ServerLevelMixin", 6), Map.entry("WeatherCheckMixin", 2), Map.entry("LightningMixin", 3),
             Map.entry("DaylightDetectorBlockMixin", 1), Map.entry("PhantomSpawnerMixin", 2), Map.entry("MobMixin", 1), Map.entry("WorldGenRegionMixin", 1),
             Map.entry("LevelChunkMixin", 1), Map.entry("BlockItemMixin", 1), Map.entry("PistonBaseBlockMixin", 2), Map.entry("FallingBlockEntityMixin", 2));
 

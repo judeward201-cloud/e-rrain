@@ -3,6 +3,11 @@ package com.earthterrain.flood.core;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
 import org.junit.jupiter.api.Test;
 
 /** The flood simulation (G3.1.2): water kept, lakes still, a dam break as the formula says, walls hold, sleep, the same every time. */
@@ -272,7 +277,7 @@ class FloodSimTest {
         FloodSim[] s = new FloodSim[3];
         for (int r = 0; r < 3; r++) {
             s[r] = new FloodSim(ground(HILLS), 2, 0.04, 100);
-            s[r].setParallel(r == 2);
+            if (r == 2) s[r].setHelpers(ForkJoinPool.commonPool(), 7);
             for (int i = 0; i < 300; i++) {
                 if (i < 100) pour(s[r], i, 60);
                 s[r].step(0.25);
@@ -283,6 +288,33 @@ class FloodSimTest {
             assertEquals(s[0].speedX(x, z), s[r].speedX(x, z));
             assertEquals(s[0].speedZ(x, z), s[r].speedZ(x, z));
         }
+    }
+
+    /** G3.1.2.6: a flood of 64 tiles with helpers, with a pool that has ended, and alone: the same to the last bit. */
+    @Test
+    void helpersDoNotChangeTheWater() {
+        ExecutorService pool = Executors.newFixedThreadPool(3), closed = Executors.newSingleThreadExecutor();
+        closed.shutdown();
+        Set<Thread> seen = ConcurrentHashMap.newKeySet();
+        Height wide = (x, z) -> x < 0 || z < 0 || x >= 500 || z >= 500 ? 200 : 64 + 6 * Math.sin(x * 0.05) * Math.cos(z * 0.04) + Math.floor(3 * Math.sin(x * 0.9 + z * 1.7));
+        long[] sum = new long[3];
+        for (int r = 0; r < 3; r++) {
+            FloodSim s = new FloodSim(ground(wide), 2, 0.04, 100);
+            if (r == 1) s.setHelpers(work -> pool.execute(() -> {
+                seen.add(Thread.currentThread());
+                work.run();
+            }), 3);
+            if (r == 2) s.setHelpers(closed, 3);
+            for (int i = 0; i < 500; i++) s.add(i, (i * 37) % 500, 2000);
+            for (int i = 0; i < 80; i++) s.advance(0.25, 0.0625, 0.25);
+            assertTrue(s.awakeTiles() >= 48, s.awakeTiles() + " tiles move");
+            assertEquals(s.balance(), s.units());
+            sum[r] = FloodPace.sum(s);
+        }
+        pool.shutdown();
+        assertEquals(3, seen.size(), "all of them helped");
+        assertEquals(sum[0], sum[1]);
+        assertEquals(sum[0], sum[2]);
     }
 
     @Test

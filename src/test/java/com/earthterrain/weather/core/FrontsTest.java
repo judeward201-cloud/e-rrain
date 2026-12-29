@@ -49,7 +49,7 @@ class FrontsTest {
         Fronts.Effect on = at(l, c[0] * along, c[1] * along, 1);
         // 0.5 radius to the side of the front line.
         Fronts.Effect off = at(l, c[0] * along - c[1] * 0.5 * l.radius, c[1] * along + c[0] * 0.5 * l.radius, 1);
-        assertTrue(on.lift > 5, "lift on the front " + on.lift);
+        assertTrue(on.lift > 3, "lift on the front " + on.lift);
         assertTrue(on.instab > 2.5);
         assertTrue(on.squall > 0.5);
         assertTrue(off.lift < on.lift / 4, "narrow: " + off.lift + " vs " + on.lift);
@@ -87,7 +87,7 @@ class FrontsTest {
         AtmosphereGrid a = w.active;
         float most = 0;
         for (float f : a.fLift) most = Math.max(most, f);
-        assertTrue(most > 4, "active grid sees the front, max lift " + most);
+        assertTrue(most > 2.5, "active grid sees the front, max lift " + most);
     }
 
     @Test
@@ -144,14 +144,14 @@ class FrontsTest {
             double along = Math.max(start, Math.min(lc, tc));
             double off = Math.hypot(dx - along * d[0][0], dz - along * d[0][1]);
             double band = Math.exp(-Math.pow(off / (0.12 * r), 2)) * (1 - 0.5 * (along - start) / Math.max(1, lc - start));
-            e.lift += 9 * s * band;
+            e.lift += 5.4 * s * band;
             e.instab += 5 * s * band;
             e.squall = Math.max(e.squall, s * band);
         }
         double tw = dx * d[1][0] + dz * d[1][1], lw = Fronts.warmLength(l);
         if (tw > start - 0.3 * r && tw < lw + 0.5 * r) {
             double along = Math.max(start, Math.min(lw, tw));
-            e.lift += 5 * s * Math.exp(-Math.pow(Math.hypot(dx - along * d[1][0], dz - along * d[1][1]) / (0.35 * r), 2));
+            e.lift += 3 * s * Math.exp(-Math.pow(Math.hypot(dx - along * d[1][0], dz - along * d[1][1]) / (0.35 * r), 2));
         }
         if (dist > 1e-6) {
             int sg = spin >= 0 ? 1 : -1;

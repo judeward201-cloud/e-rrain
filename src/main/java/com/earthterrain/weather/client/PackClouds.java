@@ -37,7 +37,7 @@ final class PackClouds {
     private static final int SHRINK = 8;
     private static final float AWAY = 48;
 
-    private static boolean broken;
+    private static boolean broken, fresh;
     private static int white, scene;
     private static Sheet lit, shaded;
     private static VertexBuffer quad;
@@ -92,6 +92,38 @@ final class PackClouds {
     static void compose(Matrix4f modelView, Matrix4f projection, ClientLevel level, float partial, RenderTarget blocks, float inside, float insideShade) throws IOException {
         RenderTarget screen = Minecraft.getInstance().getMainRenderTarget();
         int outer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING), program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+        light(modelView, projection, level, partial);
+        bindScene();
+        VolumetricClouds.composeIntoPack(lit.texture, shaded.texture, blocks, inside, insideShade);
+        GL20.glUseProgram(program);
+        GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, outer);
+        GlStateManager._viewport(0, 0, screen.width, screen.height);
+    }
+
+    /** The sheets are lit once a frame, for the clouds and for {@link PackPaint}. */
+    static void newFrame() {
+        fresh = false;
+    }
+
+    static int sunlit() {
+        return lit.texture;
+    }
+
+    static int shaded() {
+        return shaded.texture;
+    }
+
+    /** Binds the picture the pack's programs draw into, without a depth. Only after {@link #light}. */
+    static void bindScene() {
+        GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, scene);
+        GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, packPicture, packLevel);
+        if (GlStateManager.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) throw new IllegalStateException("the pack's picture can't be drawn into");
+    }
+
+    /** Has the pack light the two sheets, unless that is done for this frame. Leaves another framebuffer and program bound. */
+    static void light(Matrix4f modelView, Matrix4f projection, ClientLevel level, float partial) {
+        if (fresh) return;
+        RenderTarget screen = Minecraft.getInstance().getMainRenderTarget();
         BufferUploader.reset();
         int w = Math.max(1, screen.width / SHRINK), h = Math.max(1, screen.height / SHRINK);
         if (lit == null || lit.width != w || lit.height != h) {
@@ -122,16 +154,8 @@ final class PackClouds {
         sheet(shaded, modelView, projection, l, false);
         RenderSystem.setShaderTexture(0, oldTexture);
 
-        if (packPicture != 0) {
-            GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, scene);
-            GlStateManager._glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, packPicture, packLevel);
-            if (GlStateManager.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) throw new IllegalStateException("the pack's picture can't be drawn into");
-            VolumetricClouds.composeIntoPack(lit.texture, shaded.texture, blocks, inside, insideShade);
-        }
-        GL20.glUseProgram(program);
-        GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, outer);
-        GlStateManager._viewport(0, 0, screen.width, screen.height);
         if (packPicture == 0) throw new IllegalStateException("the pack has no cloud or particle program");
+        fresh = true;
     }
 
     /**

@@ -11,6 +11,14 @@ def job(root, n, secs, prio='normal', wt='A'):
     return q.Job(d, {f'all C{i}': s for i, s in enumerate(secs)})
 
 
+class Going(unittest.TestCase):
+    """When does a job leave for GitHub?"""
+    def test_only_when_nothing_has_begun(self):
+        def s(**k): return {'jobs': [{'id': '7', 'workers': 0, 'done': 0, 'now': [], **k}]}
+        idle = q.Away.idle
+        self.assertTrue(idle(s(), '7')); self.assertFalse(idle(s(workers=1), '7')); self.assertFalse(idle(s(done=3), '7')); self.assertFalse(idle(s(), '8')); self.assertFalse(idle({}, '7'))
+
+
 class Rules(unittest.TestCase):
     def setUp(self): self.t = tempfile.TemporaryDirectory(); self.r = self.t.name
     def tearDown(self): self.t.cleanup()

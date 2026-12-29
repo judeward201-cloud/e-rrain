@@ -19,6 +19,12 @@ public final class Rivers {
      * this much per block: steps of at most 2.
      */
     public static volatile double STEEPEST = 1.6, DEEP_CUT = 24;
+    /**
+     * A hillside that falls on so steeply that even {@link #DEEP_CUT} leaves the water more than this per block (measured from {@link #LONG}
+     * to {@link #HILLSIDE} blocks up the stream; a short steep piece is worth its cut) only got a deeper trench, as steep as before (seed 777 (-23123,-21214), G1.9.43). There the stream stays near the ground, at most
+     * {@link #NEAR_CUT} under it, and falls as evenly as that allows, up to the end of the steep reach.
+     */
+    public static volatile double HOPELESS = 2, NEAR_CUT = 8, LONG = 40, HILLSIDE = 200;
 
     public interface Ground {
         double at(double x, double z);
@@ -255,15 +261,34 @@ public final class Rivers {
             }
         }
         // Downstream first: tie each edge's end to its next edge's start, then limit the slope by lowering upstream.
+        boolean[] near = new boolean[lv.length]; // on a hillside no cut evens out
+        int[] first = null, other = null; // the edges ending at each edge's start: one, and the next one ending where that one does
         for (int q = edges - 1; q >= 0; q--) {
             int e = order[q], b = e * kp, nx = next[e];
-            if (nx >= 0) lv[b + pieces] = Math.min(lv[b + pieces], lv[nx * kp]);
+            if (nx >= 0) {
+                lv[b + pieces] = Math.min(lv[b + pieces], lv[nx * kp]);
+                near[b + pieces] = near[nx * kp];
+            }
             for (int k = pieces - 1; k >= 0; k--) {
                 double l = lv[b + k];
                 if (keep != null && keep[b + k]) continue;
                 // Never raised, never below what the next point allows, and cut at most maxCut below the cap.
                 double end = lip == null || Double.isNaN(lip[b + k + 1]) ? lv[b + k + 1] : Math.max(lv[b + k + 1], Math.min(l, lip[b + k + 1]));
-                double run = len[e * pieces + k], deepest = Math.min(cap[b + k] - maxCut, Math.max(cap[b + k] - deepCut, end + steepest * run));
+                double run = len[e * pieces + k], deepest = cap[b + k] - maxCut;
+                if (Math.min(l, deepest) > end + steepest * run) {
+                    if (first == null) {
+                        first = new int[edges];
+                        other = new int[edges];
+                        java.util.Arrays.fill(first, -1);
+                        for (int u = 0; u < edges; u++) if (next[u] >= 0) {
+                            other[u] = first[next[u]];
+                            first[next[u]] = u;
+                        }
+                    }
+                    near[b + k] = near[b + k + 1] || deepCut > maxCut && hillside(first, other, cap, len, pieces, keep, e, k, end, 0, deepCut, LONG) > HOPELESS;
+                    double fall = near[b + k] ? Math.max(steepest, hillside(first, other, cap, len, pieces, keep, e, k, end, 0, NEAR_CUT, 0)) : steepest;
+                    deepest = Math.min(deepest, Math.max(cap[b + k] - deepCut, end + fall * run));
+                }
                 lv[b + k] = Math.max(Math.min(l, end + maxSlope * run), Math.min(l, deepest));
             }
         }
@@ -274,5 +299,21 @@ public final class Rivers {
             if (nx >= 0) lv[e * kp + pieces] = lv[nx * kp];
         }
         return lv;
+    }
+
+    /**
+     * How much the water has to fall per block, from point k of edge e on up all streams that come down to it, to be at most {@code cut} below the
+     * cap everywhere from {@code from} blocks up; {@code end}: the level {@code dist} blocks down from point k + 1.
+     */
+    private static double hillside(int[] first, int[] other, double[] cap, double[] len, int pieces, boolean[] keep, int e, int k, double end, double dist, double cut, double from) {
+        double most = 0;
+        for (; k >= 0; k--) {
+            int i = e * (pieces + 1) + k;
+            dist += len[e * pieces + k];
+            if (dist > HILLSIDE || keep != null && keep[i]) return most;
+            if (dist >= from) most = Math.max(most, (cap[i] - cut - end) / Math.max(1, dist));
+        }
+        for (int u = first[e]; u >= 0; u = other[u]) most = Math.max(most, hillside(first, other, cap, len, pieces, keep, u, pieces - 1, end, dist, cut, from));
+        return most;
     }
 }

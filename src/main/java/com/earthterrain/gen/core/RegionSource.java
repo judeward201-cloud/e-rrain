@@ -9,4 +9,9 @@ public interface RegionSource {
     WorldNoise noise();
 
     RegionMaps region(int rx, int rz);
+
+    /** The volcanoes that have blown their tops off (G4.1.1.12). Grows while a world runs; each list itself never changes. */
+    default java.util.List<LostTop> lostTops() {
+        return java.util.List.of();
+    }
 }

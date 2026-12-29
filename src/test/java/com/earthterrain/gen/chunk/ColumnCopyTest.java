@@ -22,6 +22,7 @@ class ColumnCopyTest {
             n++;
             if (f.getType() == boolean.class) f.setBoolean(a, true);
             else if (f.getType() == int.class) f.setInt(a, 1000 + n);
+            else if (f.getType() == byte.class) f.setByte(a, (byte) 2);
             else if (f.getType() == double.class) f.setDouble(a, 1000 + n);
             else if (f.getType() == BiomeId.class) f.set(a, BiomeId.values()[n % (BiomeId.values().length - 1) + 1]);
             else throw new AssertionError("teach this test about " + f);

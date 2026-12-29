@@ -7,6 +7,10 @@ import com.earthterrain.weather.core.CloudMap;
 import com.earthterrain.weather.core.CloudMesher;
 import com.earthterrain.weather.core.CloudNoise;
 import com.earthterrain.weather.core.CloudShape;
+import com.earthterrain.weather.core.FogMap;
+import com.earthterrain.weather.core.PrecipLook;
+import com.earthterrain.weather.core.RainMap;
+import com.earthterrain.weather.core.Rainbow;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -39,6 +43,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
@@ -100,7 +105,10 @@ public final class CloudLayer {
 
     /** Height of the deck, moved a little every frame. */
     private static final CloudBase BASE = new CloudBase();
-    private static final FloatBuffer BASE_BUFFER = BufferUtils.createFloatBuffer(CloudField.SIZE * CloudField.SIZE);
+    private static final RainMap RAIN = new RainMap();
+    private static final FogMap FOG = new FogMap();
+    private static int rainTexture, fogTexture;
+    private static final FloatBuffer BASE_BUFFER = BufferUtils.createFloatBuffer(CloudField.SIZE * CloudField.SIZE), RAIN_BUFFER = BufferUtils.createFloatBuffer(CloudField.SIZE * CloudField.SIZE * 2);
     private static int baseTexture;
     private static long lastFrame;
     private static RenderTarget picture;
@@ -149,6 +157,9 @@ public final class CloudLayer {
             shader = s;
             VolumetricClouds.reload();
             PackClouds.reload();
+            PackPaint.reload();
+            CloudShadows.reload();
+            SkyOverlay.reload();
         });
         e.registerShader(load(e, "clouds_onto_screen", DefaultVertexFormat.POSITION), s -> ontoScreen = s);
         e.registerShader(load(e, "clouds_veil", DefaultVertexFormat.POSITION), s -> veilShader = s);
@@ -167,6 +178,8 @@ public final class CloudLayer {
             drawable = false;
             showing = next = null;
             BASE.reset();
+            RAIN.reset();
+            FOG.reset();
             stale = building != null;
             inside = 0;
         }
@@ -188,7 +201,12 @@ public final class CloudLayer {
         // The next mesh starts from the shape this one ends with, so it can be built while this one is still on its way.
         if (building == null && next == showing) startBuild(cam, soft() || CloudConfig.quality() != CloudConfig.Quality.LOW ? 16 : 32);
         updateInside(cam);
+        float sky = mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, net.minecraft.core.BlockPos.containing(cam)) / 15f;
+        open += Mth.clamp(sky - open, -0.05f, 0.05f);
     }
+
+    /** Sky light at the eye, 0..1, eased over a second. */
+    private static float open = 1;
 
     /** The style to draw now: the setting, unless this computer can't do it. */
     private static boolean soft() {
@@ -217,13 +235,17 @@ public final class CloudLayer {
             return;
         }
         if (bytes == null) bytes = new ByteBufferBuilder(1 << 22);
+        // The shadows need the map in this style too.
+        if (CloudShadows.on() && mapTexels == null) mapTexels = new short[CloudMap.SIZE * CloudMap.SIZE * 4];
+        short[] map = CloudShadows.on() ? mapTexels : null;
         building = WORKER.submit(() -> {
             long t0 = System.nanoTime();
             BufferBuilder b = new BufferBuilder(bytes, VertexFormat.Mode.QUADS, FORMAT);
             MESHER.build(from, to, finest, reach, (vx, vy, vz, shade, oldY, oldShade, toX, toZ, change) ->
                     b.addVertex(vx, vy, vz).setColor((int) (shade * 255), (int) (oldShade * 255), 255, 255)
                             .setUv1((int) toX, (int) toZ).setUv2((int) oldY, change));
-            return new Built(false, b.build(), null, null, 0, to, finest, reach, (System.nanoTime() - t0) / 1e6f);
+            if (map != null) CloudMap.fill(to, map);
+            return new Built(false, b.build(), map, null, 0, to, finest, reach, (System.nanoTime() - t0) / 1e6f);
         });
     }
 
@@ -232,7 +254,8 @@ public final class CloudLayer {
         if (from == null) return to;
         int di = (to.originX - from.originX) / CloudField.STEP, dj = (to.originZ - from.originZ) / CloudField.STEP;
         return new CloudField(to.originX, to.originZ, to.windU, to.windV, ease(from.cover, to.cover, di, dj), ease(from.rain, to.rain, di, dj),
-                ease(from.instab, to.instab, di, dj), ease(from.base, to.base, di, dj));
+                ease(from.instab, to.instab, di, dj), ease(from.base, to.base, di, dj), ease(from.snow, to.snow, di, dj),
+                to.fog, to.floor); // these two are followed by FogMap
     }
 
     private static byte[] ease(byte[] from, byte[] to, int di, int dj) {
@@ -275,7 +298,7 @@ public final class CloudLayer {
      * The weather of the drawn clouds at world (x, z) into {@code w}, with {@code w.base} the deck's world height there;
      * {@code col} gets the column's shape relative to the base. False when no clouds are shown.
      */
-    static boolean sample(double x, double z, CloudShape.Weather w, CloudShape.Column col) {
+    public static boolean sample(double x, double z, CloudShape.Weather w, CloudShape.Column col) {
         CloudMesher.State st = showing;
         if (st == null || !active()) return false;
         double px = x - offsetX, pz = z - offsetZ;
@@ -288,6 +311,10 @@ public final class CloudLayer {
     }
 
     private static final int[] VIEWPORT = new int[4];
+    /** What the clouds of this frame were drawn with, for their shadows; null if the blocky ones have no map. */
+    private static VolumetricClouds.Frame frame;
+    /** Whether the blocky style's cloud map is there. */
+    private static boolean mapped;
 
     /**
      * Every cloud pass leaves the framebuffer and viewport it found, whatever happens inside: a pass that stopped half-way
@@ -313,8 +340,10 @@ public final class CloudLayer {
         Minecraft mc = Minecraft.getInstance();
         if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
             pack = ShaderPacks.inUse();
+            PackClouds.newFrame();
             painted = mc.level != null && active() && shown != null && paint(e);
             // Before water and glass, so clouds show through those. A pack isn't ready for them yet.
+            if (painted) CloudShadows.solid(frame, VolumetricClouds.light(mc.level, partial(e)), e);
             if (painted && !pack) {
                 if (showingSoft) VolumetricClouds.compose(1);
                 else ontoScreen(e);
@@ -331,6 +360,7 @@ public final class CloudLayer {
                 }
                 return;
             }
+            CloudShadows.water();
             if (showingSoft) {
                 VolumetricClouds.compose(2);
                 return;
@@ -348,7 +378,10 @@ public final class CloudLayer {
     private static boolean paint(RenderLevelStageEvent e) {
         Minecraft mc = Minecraft.getInstance();
         long t0 = System.nanoTime();
-        BASE.follow(target, mc.isPaused() ? 0 : Math.min(1, (t0 - lastFrame) / 1e9));
+        double seconds = mc.isPaused() ? 0 : Math.min(1, (t0 - lastFrame) / 1e9);
+        BASE.follow(target, seconds);
+        RAIN.follow(target, seconds);
+        FOG.follow(target, seconds);
         lastFrame = t0;
         float partial = partial(e);
         // How far the mesh on screen is from its old shape to its new one. The next one waits until it got there.
@@ -362,7 +395,8 @@ public final class CloudLayer {
             uploadBase();
             boolean timed = com.earthterrain.client.BackgroundClient.ENABLED && beginGpuTimer();
             try {
-                VolumetricClouds.paint(new VolumetricClouds.Frame(e.getModelViewMatrix(), e.getProjectionMatrix(), cam, ox, oz, showing, morph, BASE, baseTexture, range, partial, pack), mc.level, outer);
+                frame = new VolumetricClouds.Frame(e.getModelViewMatrix(), e.getProjectionMatrix(), cam, ox, oz, showing, morph, BASE, baseTexture, range, pack, rain(partial), StormFlashes.now(cam, partial), landFog(partial), open);
+                VolumetricClouds.paint(frame, VolumetricClouds.light(mc.level, partial), outer);
             } catch (Exception ex) {
                 VolumetricClouds.fail(ex);
                 drawable = false;
@@ -373,6 +407,12 @@ public final class CloudLayer {
         }
         MODEL_VIEW.set(e.getModelViewMatrix()).translate((float) (showing.x() + ox - cam.x), (float) -cam.y, (float) (showing.z() + oz - cam.z));
 
+        frame = null;
+        if (mapped && CloudShadows.on()) {
+            uploadBase();
+            frame = new VolumetricClouds.Frame(e.getModelViewMatrix(), e.getProjectionMatrix(), cam, ox, oz, showing, morph, BASE, baseTexture, range, pack, null, null, null, open);
+            CloudShadows.mapOnly(frame);
+        }
         RenderTarget screen = mc.getMainRenderTarget();
         if (picture == null) {
             picture = new TextureTarget(screen.width, screen.height, true, Minecraft.ON_OSX);
@@ -401,6 +441,9 @@ public final class CloudLayer {
         float[] fog = RenderSystem.getShaderFogColor();
         shader.safeGetUniform("HazeColor").set(fog[0], fog[1], fog[2]);
         shader.safeGetUniform("Morph").set(morph);
+        float[] glow = glow(e.getModelViewMatrix(), cam, partial);
+        shader.safeGetUniform("GlowPlace").set(glow[0], glow[1], glow[2], glow[3]);
+        shader.safeGetUniform("GlowBright").set(glow[4]);
         shader.safeGetUniform("Patch").set((float) CloudMesher.centreStep(showingFinest));
         shader.safeGetUniform("BaseAt").set((float) ((showing.x() + ox - BASE.originX()) / CloudField.STEP), (float) ((showing.z() + oz - BASE.originZ()) / CloudField.STEP));
         uploadBase();
@@ -441,6 +484,8 @@ public final class CloudLayer {
                 .set("Range", range).set("Morph", morph).set("Patch", (float) CloudMesher.centreStep(showingFinest)).set("DhDepth", dh)
                 .set("BaseAt", (float) ((showing.x() + ox - BASE.originX()) / CloudField.STEP), (float) ((showing.z() + oz - BASE.originZ()) / CloudField.STEP))
                 .set("ScreenSize", picture.width, picture.height).set("Pack", 1);
+        float[] glow = glow(e.getModelViewMatrix(), e.getCamera().getPosition(), partial(e));
+        p.set("GlowPlace", glow[0], glow[1], glow[2], glow[3]).set("GlowBright", glow[4]);
         front.bind();
         front.draw();
         VertexBuffer.unbind();
@@ -487,18 +532,90 @@ public final class CloudLayer {
     }
 
     private static void uploadBase() {
-        boolean fresh = baseTexture == 0;
-        if (fresh) baseTexture = GlStateManager._genTexture();
-        GlStateManager._bindTexture(baseTexture);
+        baseTexture = uploadBase(BASE, baseTexture);
+    }
+
+    /** The newest weather the clouds go to, null if there is none. */
+    static CloudField weather() {
+        return target;
+    }
+
+    private static final org.joml.Vector3f GLOW = new org.joml.Vector3f();
+
+    /** The strongest glow for the blocky clouds' shader, which has room for one: {place in the view, radius, brightness}. */
+    private static float[] glow(Matrix4f modelView, Vec3 cam, float partial) {
+        VolumetricClouds.Glow g = StormFlashes.now(cam, partial);
+        if (g == null) return new float[] {0, 0, 0, 1, 0};
+        int k = 0;
+        for (int i = 1; i < g.count(); i++) if (g.bright()[i] > g.bright()[k]) k = i;
+        modelView.transformPosition(g.places()[k * 4], g.places()[k * 4 + 1], g.places()[k * 4 + 2], GLOW);
+        return new float[] {GLOW.x, GLOW.y, GLOW.z, g.places()[k * 4 + 3], g.bright()[k]};
+    }
+
+    /** The veils of rain for this frame, null if there are none. */
+    private static VolumetricClouds.Rain rain(float partial) {
+        if (!rainVeils() || RAIN.dry()) return null;
+        rainTexture = uploadNodes(RAIN.texels(), rainTexture);
+        return new VolumetricClouds.Rain(rainTexture, PrecipLook.slant(windU, windV, false), seconds(partial),
+                CloudConfig.rainbow() ? Rainbow.strength(Mth.cos(Minecraft.getInstance().level.getTimeOfDay(partial) * Mth.TWO_PI)) : 0);
+    }
+
+    private static double seconds(float partial) {
+        return (Minecraft.getInstance().level.getGameTime() % 1_000_000 + (double) partial) / 20;
+    }
+
+    /** Whether rain is drawn as veils with the volumetric clouds; otherwise {@link RainCurtains} draws it. */
+    static boolean rainVeils() {
+        return soft() && CloudConfig.rainVeils();
+    }
+
+    /** The fog on the land for this frame, null if there is none. */
+    private static VolumetricClouds.Fog landFog(float partial) {
+        float top = FOG.highest();
+        if (!landFogOn() || top < -1e6f) return null;
+        fogTexture = uploadNodes(FOG.texels(), fogTexture);
+        return new VolumetricClouds.Fog(fogTexture, top, seconds(partial));
+    }
+
+    /** Whether fog is drawn with a height; otherwise {@link ClientWeather} makes the whole view foggy, wherever one stands. */
+    static boolean landFogOn() {
+        return soft() && active() && CloudConfig.valleyFog();
+    }
+
+    /** Two numbers per node as a texture; {@code texture} 0 makes a new one. */
+    static int uploadNodes(float[] texels, int texture) {
+        boolean fresh = texture == 0;
+        if (fresh) texture = GlStateManager._genTexture();
+        GlStateManager._bindTexture(texture);
+        VolumetricClouds.plainUnpack();
+        RAIN_BUFFER.clear();
+        RAIN_BUFFER.put(texels).flip();
+        int n = CloudField.SIZE;
+        if (fresh) {
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_RG32F, n, n, 0, GL30.GL_RG, GL11.GL_FLOAT, RAIN_BUFFER);
+        } else GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, n, n, GL30.GL_RG, GL11.GL_FLOAT, RAIN_BUFFER);
+        return texture;
+    }
+
+    /** The deck's heights as a texture; {@code texture} 0 makes a new one. */
+    static int uploadBase(CloudBase base, int texture) {
+        boolean fresh = texture == 0;
+        if (fresh) texture = GlStateManager._genTexture();
+        GlStateManager._bindTexture(texture);
         VolumetricClouds.plainUnpack();
         BASE_BUFFER.clear();
-        BASE_BUFFER.put(BASE.heights()).flip();
+        BASE_BUFFER.put(base.heights()).flip();
         int n = CloudField.SIZE;
         if (fresh) {
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
             GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_R32F, n, n, 0, GL11.GL_RED, GL11.GL_FLOAT, BASE_BUFFER);
         } else GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, n, n, GL11.GL_RED, GL11.GL_FLOAT, BASE_BUFFER);
+        return texture;
     }
 
     /** Test clients only: measures the GPU time of the cloud draw, one query at a time so it never waits for the GPU. */
@@ -536,7 +653,7 @@ public final class CloudLayer {
             return false;
         }
         building = null;
-        boolean afresh = showing == null || !showingSoft || Math.abs(showing.x() - b.state.x()) > 1024 || Math.abs(showing.z() - b.state.z()) > 1024;
+        boolean far = showing == null || Math.abs(showing.x() - b.state.x()) > 1024 || Math.abs(showing.z() - b.state.z()) > 1024, afresh = far || !showingSoft;
         showing = b.state; showingFinest = b.finest; showingSoft = b.soft; range = b.range; age = 0;
         buildMs = b.ms;
         if (b.soft) {
@@ -546,10 +663,13 @@ public final class CloudLayer {
             drawable = b.highest > 0 || highest > 0 && !afresh;
             highest = b.highest;
             VolumetricClouds.uploadMap(b.map, afresh);
+            mapped = true;
             uploadMs = (System.nanoTime() - t0) / 1e6f;
             quads = 0;
             return true;
         }
+        if (b.map != null) VolumetricClouds.uploadMap(b.map, far || !mapped);
+        mapped = b.map != null;
         drawable = b.mesh != null;
         if (!drawable) { quads = 0; return true; } // a clear sky
         long t0 = System.nanoTime();

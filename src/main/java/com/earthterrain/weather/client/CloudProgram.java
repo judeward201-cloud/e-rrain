@@ -3,6 +3,7 @@ package com.earthterrain.weather.client;
 import com.earthterrain.EarthTerrain;
 import com.mojang.blaze3d.platform.GlStateManager;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
@@ -16,7 +17,14 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL33;
 
 /** A full-screen shader of the volumetric clouds. Plain OpenGL, because the game's own shaders can't read 3D textures. */
-final class CloudProgram {
+public final class CloudProgram {
+    /** Where the shaders' text comes from. */
+    interface Files {
+        InputStream open(String file) throws IOException;
+    }
+
+    /** The game's resources. The test tool WeatherView, which runs without the game, has its own. */
+    static Files files = f -> Minecraft.getInstance().getResourceManager().open(ResourceLocation.fromNamespaceAndPath(EarthTerrain.MODID, f));
     private final int id;
     private final Map<String, Integer> places = new HashMap<>();
     private int units;
@@ -27,7 +35,7 @@ final class CloudProgram {
     }
 
     /** @param inputs the vertex shader's inputs, in the order of the vertex format */
-    CloudProgram(String vertex, String name, String... inputs) throws IOException {
+    public CloudProgram(String vertex, String name, String... inputs) throws IOException {
         int v = compile(GL20.GL_VERTEX_SHADER, vertex + ".vsh"), f;
         try {
             f = compile(GL20.GL_FRAGMENT_SHADER, name + ".fsh");
@@ -51,7 +59,7 @@ final class CloudProgram {
 
     private static int compile(int type, String file) throws IOException {
         String source;
-        try (var in = Minecraft.getInstance().getResourceManager().open(ResourceLocation.fromNamespaceAndPath(EarthTerrain.MODID, "shaders/" + file))) {
+        try (var in = files.open("shaders/" + file)) {
             source = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
         int s = GL20.glCreateShader(type);
@@ -70,7 +78,7 @@ final class CloudProgram {
     }
 
     /** Starts using the program; uniforms and textures are set after this. */
-    CloudProgram use() {
+    public CloudProgram use() {
         GL20.glUseProgram(id);
         units = 0;
         return this;
@@ -80,13 +88,13 @@ final class CloudProgram {
         return places.computeIfAbsent(name, n -> GL20.glGetUniformLocation(id, n));
     }
 
-    CloudProgram set(String name, int v) {
+    public CloudProgram set(String name, int v) {
         GL20.glUniform1i(at(name), v);
         return this;
     }
 
     /** One to four numbers. */
-    CloudProgram set(String name, float... v) {
+    public CloudProgram set(String name, float... v) {
         switch (v.length) {
             case 1 -> GL20.glUniform1f(at(name), v[0]);
             case 2 -> GL20.glUniform2f(at(name), v[0], v[1]);
@@ -96,18 +104,18 @@ final class CloudProgram {
         return this;
     }
 
-    CloudProgram set(String name, Matrix4f m) {
+    public CloudProgram set(String name, Matrix4f m) {
         GL20.glUniformMatrix4fv(at(name), false, m.get(new float[16]));
         return this;
     }
 
-    CloudProgram texture(String name, int texture) {
+    public CloudProgram texture(String name, int texture) {
         GlStateManager._activeTexture(GL13.GL_TEXTURE0 + units);
         GlStateManager._bindTexture(texture);
         return unit(name);
     }
 
-    CloudProgram texture3D(String name, int texture) {
+    public CloudProgram texture3D(String name, int texture) {
         GlStateManager._activeTexture(GL13.GL_TEXTURE0 + units);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
         return unit(name);

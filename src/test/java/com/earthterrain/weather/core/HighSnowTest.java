@@ -16,9 +16,9 @@ class HighSnowTest {
     static double snowShare(ClimateSource src) {
         AtmosphereGrid g = new AtmosphereGrid(src, WeatherSettings.DEFAULT, 0, 0, 7, 60);
         int snow = 0, n = 0;
-        for (int s = 0; s < 1200; s++) {
-            g.step(g.day + 2 / Season.DAY_SECONDS);
-            if (s < 300) continue;
+        for (int s = 0; s < 2700; s++) {
+            g.step(g.day + 5 / Season.DAY_SECONDS);
+            if (s < 300) continue; // then 20 days: troughs are days apart
             int k = g.cellAt(-700, 0); // windward slope, ~3/4 of the way up
             n++;
             if (g.precip[k] > 0.02 && g.ptype[k] == AtmosphereGrid.SNOW) snow++;

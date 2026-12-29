@@ -53,8 +53,8 @@ class HeldWeatherTest {
         WeatherGrids w = running(AtmosphereGridTest.COAST, 3, A);
         w.order(0, 0, Order.RAIN, 1, "a");
         w.advance(List.of(A), w.day() + 0.5, YES); // a night's sleep
-        assertTrue(is(new Snapshots(w.actives()), Order.RAIN, 0, 0));
         assertEquals(0.5, w.heldAt(0, 0).left(), 1e-6);
+        assertTrue(is(step(w, false, A), Order.RAIN, 0, 0)); // after a normal step: in the jump's 1-minute pieces wind blows the held cloud off
         w.advance(List.of(A), w.day() + 0.6, YES);
         assertNull(w.heldAt(0, 0));
     }

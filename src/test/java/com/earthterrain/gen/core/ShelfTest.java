@@ -55,7 +55,7 @@ class ShelfTest {
             if (old[c] > -3) assertEquals(old[c], a.height[c], "land and shallows stay");
             assertTrue(old[c] > 0 || a.height[c] <= Math.max(old[c], -2.5), "no new land");
             int i = c % n, j = c / n;
-            if (i > 0 && i < n - 1 && j > 0 && j < n - 1 && (old[c - 1] > 0 || old[c + 1] > 0 || old[c - n] > 0 || old[c + n] > 0)) assertEquals(old[c], a.height[c], "cells beside land stay");
+            if (i > 0 && i < n - 1 && j > 0 && j < n - 1 && (old[c - 1] > 0 || old[c + 1] > 0 || old[c - n] > 0 || old[c + n] > 0)) assertTrue(old[c] > -20 && old[c] == a.height[c] || old[c] <= -20, "cells beside land stay, but for notches");
             if (a.height[c] > old[c] + 10) raised++;
         }
         assertTrue(raised > 500, "raised " + raised);
@@ -89,6 +89,28 @@ class ShelfTest {
         int out = coast - 6;
         assertTrue(m.height[out * n + 31] > -60, "a shelf before the shore that slid off: " + m.height[out * n + 31]);
         assertTrue(m.height[out * n + 100] < m.height[out * n + 31] - 10, "less of it before the fjord: " + m.height[out * n + 100]);
+    }
+
+    /** G1.9.42: a deep cell right at the shore is lifted to the floor round it; at a fjord, a river mouth or in shallow water it stays. */
+    @Test
+    void notchesAtTheShoreAreEvenedOut() {
+        GenSettings s = GenSettings.DEFAULT;
+        RegionMaps m = new RegionMaps(0, 0, s.cellsPerRegion(), s.marginCells(), s.cellSize());
+        int n = m.n, coast = 60, by = coast - 1;
+        for (int c = 0; c < n * n; c++) m.height[c] = m.preHeight[c] = c / n < coast ? -12 : 40;
+        int notch = by * n + 40, mouth = by * n + 70, fjord = by * n + 100, dip = by * n + 20;
+        m.height[notch] = m.height[mouth] = m.height[fjord] = -150;
+        m.height[dip] = -24;
+        m.river[mouth + n] = 1;
+        for (int j = coast; j < coast + 12; j++) m.height[j * n + 100] = -40;
+        float[] old = m.height.clone();
+        Shelf.apply(m, new WorldNoise(42, s), new RockField(new WorldNoise(42, s)));
+        assertTrue(m.height[notch] > -20, "still a notch: " + m.height[notch]);
+        assertEquals(-150, m.height[mouth], "a river's mouth stays");
+        assertEquals(-150, m.height[fjord], "a fjord's mouth stays");
+        assertEquals(-24, m.height[dip], "a small dip stays");
+        assertArrayEquals(old, m.bare, "the floor the shoreline is drawn from stays");
+        for (int c = 0; c < n * n; c++) if (old[c] > 0) assertEquals(old[c], m.height[c], "land stays");
     }
 
     private static RegionMaps base(WorldNoise wn, GenSettings s, int rx) {

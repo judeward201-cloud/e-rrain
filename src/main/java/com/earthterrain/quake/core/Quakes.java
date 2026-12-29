@@ -2,128 +2,213 @@ package com.earthterrain.quake.core;
 
 import com.earthterrain.gen.core.Simplex;
 import com.earthterrain.gen.core.Volcanoes;
+import com.earthterrain.gen.core.Volcanoes.Volcano;
 import com.earthterrain.gen.core.WorldNoise;
+import com.earthterrain.volcano.core.Activity;
+import com.earthterrain.volcano.core.EruptionClock;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 /**
- * All earthquakes of a world, past and future (G4.2.1), from its seed: which quakes start in a square of land in a span of days is drawn when
- * somebody asks, always with the same answer. Nothing runs or is saved, and days nobody was near can be asked for later.
- *
- * <p>Quakes break faults ({@link Faults}); the faster the plates move there, the more of them. A few small ones come from volcanoes that are not
- * dead, and rare ones from inside the plates. Strong ones are followed by aftershocks. Safe to use from several threads.
+ * All earthquakes of a world, past and future (G4.2.1, G4.2.3). They are not drawn: rock sticks on {@link Faults} ({@link Spots}), loads up as fast as the plates
+ * move and breaks when full ({@link Strain}). Volcanoes shake while magma pushes into them, most before and during an eruption ({@link EruptionClock#unrest}).
+ * Worked out per square of land from the world's first day on when somebody asks, always with the same answer: nothing runs or is saved.
+ * Safe to use from several threads.
  */
 public final class Quakes {
-    /** Days drawn at once, and how long aftershocks go on. */
+    /** Days over which passed-on load seeps in, so how long aftershocks go on. */
     static final int SPAN = 8;
     /** Weakest quake there is, and how many fewer there are per step of 1 in magnitude, as a power of ten (Earth: 1). */
     public static final double LEAST = 2.8, B = 0.85;
-    /** Quakes per day: per 1000 blocks of fault moving at speed 1; per living volcano when fresh; per square of land. */
-    static final double FAULT_RATE = 0.022, VOLCANO_RATE = 0.03, INSIDE_RATE = 0.0006;
-    static final double VOLCANO_MAX = 4.4, INSIDE_MAX = 5.6;
-    /** Age at which a volcano is dead and quiet. */
-    static final double DEAD = 0.6;
-    /** Aftershocks: from a main quake this strong on; the strongest is this much weaker; none more than AFTER_LOW weaker. */
+    /** Quakes a day under a fresh volcano while its chamber fills; the sizes of its cracks and the strongest. */
+    static final double VOLCANO_RATE = 0.023, VOLCANO_MAX = 4.4;
+    static final int CRACKS = 4;
+    /** Strength of shaking that opens the way for magma that is nearly ready. */
+    static final double OPENS = 6;
+    /** Aftershocks of quakes made by hand: from a main quake this strong on; the strongest is this much weaker; none more than AFTER_LOW weaker. */
     static final double AFTER_FROM = 4.6, AFTER_GAP = 1.0, AFTER_LOW = 2.4, AFTER_MOST = 40;
     /** Days within which aftershocks come thickest. */
-    private static final double AFTER_SOON = 0.03;
+    private static final double AFTER_SOON = Strain.SOON;
+    /** Steps of a day in which the moment of a volcano's quake is looked for: the same steps whoever asks. */
+    private static final double STEP = 1 / 64.0;
+
+    /** A spot that holds: the quake it will be if nothing else happens (its day too), how full it is (1 = breaks), how strongly it would be felt at the place asked for. */
+    public record Load(Quake quake, double full, double strength) {}
 
     private final WorldNoise wn;
-    private final long seed;
     private final double rate;
     public final Faults faults;
-    private final ConcurrentHashMap<Key, List<Quake>> drawn = new ConcurrentHashMap<>();
-    private record Key(int cx, int cz, long span) {}
+    private final EruptionClock clock;
+    private final ConcurrentHashMap<Long, Strain> squares = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, List<Volcano>> volcanoes;
+    private final Function<Long, Strain> make;
 
-    /** @param rate how many times as many quakes as usual (a config value); 0 for none. Changing it draws other quakes. */
+    /** @param rate how many times as fast as usual the faults load up (a config value); 0 for no quakes at all */
     public Quakes(WorldNoise wn, double rate) {
+        this(wn, rate, EruptionClock.ROUND_LO, EruptionClock.ROUND_HI);
+    }
+
+    /** @param daysLo days between two eruptions of a volcano, least and most ({@link EruptionClock}) */
+    public Quakes(WorldNoise wn, double rate, double daysLo, double daysHi) {
         this.wn = wn;
         this.rate = rate;
-        seed = Simplex.mix(wn.seed ^ 0x5155414B45L);
         faults = new Faults(wn);
+        volcanoes = new ConcurrentHashMap<>();
+        make = key -> new Strain(new Spots(wn, faults, (int) (key >> 32), (int) (long) key, rate));
+        clock = new EruptionClock(wn, daysLo, daysHi, rate > 0 ? this::opens : null);
+    }
+
+    private Quakes(Quakes of) {
+        wn = of.wn;
+        rate = of.rate;
+        faults = of.faults;
+        volcanoes = of.volcanoes;
+        make = key -> of.square(key).copy();
+        clock = new EruptionClock(wn, of.clock.lo, of.clock.hi, rate > 0 ? this::opens : null);
+    }
+
+    /** The same quakes, to look ahead with: how loaded the ground is can only be asked for the latest day asked for, so asking for later days goes here. */
+    public Quakes ahead() {
+        return new Quakes(this);
+    }
+
+    /** When the volcanoes erupt, with these quakes setting some off. */
+    public EruptionClock clock() {
+        return clock;
+    }
+
+    private Strain square(long key) {
+        Strain s = squares.get(key);
+        return s != null ? s : squares.computeIfAbsent(key, make);
+    }
+
+    private static long key(int tx, int tz) {
+        return (long) tx << 32 | tz & 0xFFFFFFFFL;
+    }
+
+    /** Squares with land within a distance of a place. */
+    private static List<Long> around(double x, double z, double far) {
+        List<Long> out = new ArrayList<>();
+        double side = Spots.SIDE;
+        for (int tz = (int) Math.floor((z - far) / side); tz <= Math.floor((z + far) / side); tz++) for (int tx = (int) Math.floor((x - far) / side); tx <= Math.floor((x + far) / side); tx++) {
+            double dx = Math.max(0, Math.max(tx * side - x, x - (tx + 1) * side)), dz = Math.max(0, Math.max(tz * side - z, z - (tz + 1) * side));
+            if (dx * dx + dz * dz <= far * far) out.add(key(tx, tz));
+        }
+        return out;
+    }
+
+    /** Farthest from its fault's square that a quake of this strength can be felt. */
+    private static double far(double strength) {
+        return Shaking.reach(Faults.Kind.DIVE.max, strength) + Shaking.breaks(Faults.Kind.DIVE.max) / 2 + Faults.Kind.DIVE.deepest / Faults.Kind.DIVE.slope;
     }
 
     /** Quakes that start after day {@code from}, up to and with day {@code to}, and shake firm rock at (x, z) at least this strongly; in order of time. */
     public List<Quake> between(double from, double to, double x, double z, double strength) {
         List<Quake> out = new ArrayList<>();
         if (!(to > from) || rate <= 0) return out;
-        double far = Shaking.reach(Faults.Kind.DIVE.max, strength) + Shaking.breaks(Faults.Kind.DIVE.max) / 2 + Faults.Kind.DIVE.deepest / Faults.Kind.DIVE.slope;
-        // One span further back: its quakes may still have aftershocks.
-        for (long s = (long) Math.floor(from / SPAN) - 1; s <= (long) Math.floor(to / SPAN); s++) {
-            for (int cz = Faults.cell(z - far); cz <= Faults.cell(z + far); cz++) for (int cx = Faults.cell(x - far); cx <= Faults.cell(x + far); cx++) {
-                for (Quake q : drawn(cx, cz, s)) {
-                    if (q.day() > from && q.day() <= to && Shaking.at(q, x, z, 0) >= strength) out.add(q);
-                }
-            }
+        for (long k : around(x, z, far(strength))) {
+            for (Quake q : square(k).between(from, to)) if (Shaking.at(q, x, z, 0) >= strength) out.add(q);
         }
+        double far = Shaking.reach(VOLCANO_MAX, strength);
+        for (long k : around(x, z, far + 2500)) for (Volcano v : alive(k)) if (Math.hypot(v.x() - x, v.z() - z) <= far + v.radius()) volcanic(v, from, to, q -> {
+            if (Shaking.at(q, x, z, 0) >= strength) out.add(q);
+        });
         out.sort(ORDER);
         return out;
     }
 
     private static final Comparator<Quake> ORDER = Comparator.comparingDouble(Quake::day).thenComparingLong(Quake::id);
 
-    /** Quakes drawn for a square of side {@link Faults#CELL} in a span of days, with their aftershocks, which may start in the next span. */
-    List<Quake> drawn(int cx, int cz, long span) {
-        Key key = new Key(cx, cz, span);
-        List<Quake> v = drawn.get(key);
-        if (v == null) {
-            if (drawn.size() > 20_000) drawn.clear(); // only a memory
-            drawn.put(key, v = draw(cx, cz, span));
-        }
-        return v;
-    }
-
-    private List<Quake> draw(int cx, int cz, long span) {
-        List<Faults.Piece> pieces = faults.in(cx, cz);
-        double x0 = cx * (double) Faults.CELL, z0 = cz * (double) Faults.CELL;
-        List<Volcanoes.Volcano> volcanoes = Volcanoes.ENABLED ? wn.volcanoes.in(x0, z0, x0 + Faults.CELL, z0 + Faults.CELL) : List.of();
-        double[] upTo = new double[pieces.size() + volcanoes.size() + 1];
-        double sum = 0;
-        for (int k = 0; k < upTo.length; k++) {
-            if (k < pieces.size()) sum += FAULT_RATE * pieces.get(k).length() / 1000 * pieces.get(k).speed() * pieces.get(k).kind().rate;
-            else if (k < upTo.length - 1) sum += VOLCANO_RATE * Math.max(0, 1 - volcanoes.get(k - pieces.size()).age() / DEAD);
-            else sum += INSIDE_RATE;
-            upTo[k] = sum;
-        }
-        Dice d = new Dice(Simplex.mix(Simplex.mix(Simplex.mix(seed + cx) ^ cz) ^ span));
-        int count = d.count(sum * rate * SPAN);
-        if (count == 0) return List.of();
-        List<Quake> out = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
-            double day = (span + d.next()) * SPAN, pick = d.next() * sum;
-            int k = 0;
-            while (k < upTo.length - 1 && upTo[k] <= pick) k++;
-            Quake q = k < pieces.size() ? onFault(d, day, pieces.get(k))
-                    : k < upTo.length - 1 ? volcanic(d, day, volcanoes.get(k - pieces.size())) : inside(d, day, x0, z0);
-            out.add(q);
-            if (q.magnitude() >= AFTER_FROM) after(d, q, out);
-        }
+    /** Quakes that start in a span of days and are noticed at any of the places (x, z) whose ground adds the most ({@link Site#MOST}); each once, in order of time. */
+    public List<Quake> near(double from, double to, List<double[]> places) {
+        if (places.size() == 1) return between(from, to, places.get(0)[0], places.get(0)[1], Shaking.FELT - Site.MOST);
+        java.util.TreeSet<Quake> out = new java.util.TreeSet<>(ORDER);
+        for (double[] p : places) out.addAll(between(from, to, p[0], p[1], Shaking.FELT - Site.MOST));
         return List.copyOf(out);
     }
 
-    private static Quake onFault(Dice d, double day, Faults.Piece p) {
-        double m = magnitude(d, LEAST, p.kind().max), t = d.next();
-        double deep = 200 + (p.kind().deepest - 200) * d.next() * d.next(), off = deep / p.kind().slope;
-        double len = p.length();
-        return quake(d, day, p.x0() + (p.x1() - p.x0()) * t + p.downX() * off, p.z0() + (p.z1() - p.z0()) * t + p.downZ() * off, deep, m,
-                Quake.Cause.valueOf(p.kind().name()), (p.x1() - p.x0()) / len, (p.z1() - p.z0()) / len, 0);
+    /** The spots around a place that would be felt there at least this strongly if they broke, the strongest first. */
+    public List<Load> loads(double day, double x, double z, double strength) {
+        List<Load> out = new ArrayList<>();
+        if (rate > 0) for (long k : around(x, z, far(strength))) square(k).loads(day, x, z, strength, out);
+        out.sort(Comparator.comparingDouble(Load::strength).reversed().thenComparingDouble(l -> l.quake().day()));
+        return out;
     }
 
-    private static Quake volcanic(Dice d, double day, Volcanoes.Volcano v) {
-        double a = 2 * Math.PI * d.next(), r = v.radius() * 0.6 * d.next(), b = Math.PI * d.next();
-        return quake(d, day, v.x() + r * Math.cos(a), v.z() + r * Math.sin(a), 150 + 600 * d.next(), magnitude(d, LEAST, VOLCANO_MAX),
-                Quake.Cause.VOLCANO, Math.cos(b), Math.sin(b), 0);
+    /** All quakes of a square of side {@link Spots#SIDE}, without the volcanoes'. */
+    List<Quake> in(int tx, int tz, double from, double to) {
+        return square(key(tx, tz)).between(from, to);
     }
 
-    private static Quake inside(Dice d, double day, double x0, double z0) {
-        double b = Math.PI * d.next();
-        return quake(d, day, x0 + Faults.CELL * d.next(), z0 + Faults.CELL * d.next(), 400 + 1200 * d.next(), magnitude(d, LEAST, INSIDE_MAX),
-                Quake.Cause.INSIDE, Math.cos(b), Math.sin(b), 0);
+    // Volcanoes.
+
+    private List<Volcano> alive(long key) {
+        return volcanoes.computeIfAbsent(key, k -> {
+            double x = (int) (k >> 32) * (double) Spots.SIDE, z = (int) (long) k * (double) Spots.SIDE;
+            return !Volcanoes.ENABLED ? List.of() : wn.volcanoes.in(x, z, x + Spots.SIDE, z + Spots.SIDE).stream().filter(v -> Activity.of(v) != Activity.DEAD).toList();
+        });
     }
 
-    /** Aftershocks: along the broken rock, many at first, then ever fewer. */
+    /** Magma that pushes in cracks the rock: each of a volcano's few cracks breaks whenever the volcano has swollen by so much again. */
+    private void volcanic(Volcano v, double from, double to, java.util.function.Consumer<Quake> out) {
+        double a = clock.unrest(v, from), b = clock.unrest(v, to), young = VOLCANO_RATE * rate * (1 - v.age() / Activity.DIES), each = Math.pow(10, -B * (VOLCANO_MAX - LEAST) / CRACKS);
+        double most = young * (1 - each) / (1 - Math.pow(each, CRACKS));
+        for (int c = 0; c < CRACKS; c++, most *= each) {
+            long s = Simplex.mix(v.key() ^ 0x4352414B43L + c);
+            double first = Spots.hash(s, 0);
+            for (long k = (long) Math.floor(a * most + first) + 1; k <= (long) Math.floor(b * most + first) + 1; k++) {
+                double at = (k - first) / most;
+                long lo = (long) Math.floor(from / STEP) - 1, hi = (long) Math.ceil(to / STEP);
+                if (clock.unrest(v, hi * STEP) < at) break;
+                while (hi - lo > 1) {
+                    long m = (lo + hi) >> 1;
+                    if (clock.unrest(v, m * STEP) < at) lo = m; else hi = m;
+                }
+                double x0 = lo * STEP, x1 = hi * STEP, u0 = clock.unrest(v, x0), u1 = clock.unrest(v, x1);
+                double day = u1 > u0 ? x0 + (x1 - x0) * (at - u0) / (u1 - u0) : x1;
+                if (day <= from || day > to) continue;
+                double turn = 2 * Math.PI * Spots.hash(s, 1), r = v.radius() * 0.6 * Spots.hash(s, 2), along = Math.PI * Spots.hash(s, 3), deep = 150 + 600 * Spots.hash(s, 4);
+                double m = LEAST + (c + Spots.hash(s, 5)) * (VOLCANO_MAX - LEAST) / CRACKS, len = Shaking.breaks(m);
+                out.accept(new Quake(Simplex.mix(s ^ k) | 1, day, v.x() + r * Math.cos(turn), v.z() + r * Math.sin(turn), deep, Math.max(100, deep - len / 3), m,
+                        Quake.Cause.VOLCANO, Math.cos(along), Math.sin(along), len, 0));
+            }
+        }
+    }
+
+    private static final double OPENS_FAR = far(OPENS);
+
+    /** The first day in a span that a quake shakes a volcano hard enough to open the way for its magma; not a number if none does. */
+    private double opens(Volcano v, double from, double to) {
+        double first = Double.NaN;
+        for (long k : around(v.x(), v.z(), OPENS_FAR)) for (Quake q : square(k).strong(from, to)) {
+            if (q.day() >= first) break;
+            if (Shaking.at(q, v.x(), v.z(), 0) >= OPENS) first = q.day();
+        }
+        return first;
+    }
+
+    /** Whether what the volcano clock needs to know at a day is worked out already, so that asking it costs nothing. */
+    public boolean ready(Volcano v, double day) {
+        for (long k : around(v.x(), v.z(), OPENS_FAR)) {
+            Strain s = squares.get(k);
+            if (s == null || s.upTo() < day - 1) return false;
+        }
+        return true;
+    }
+
+    /** A quake made by hand, breaking the rock east to west under (x, z), and after it in the list its aftershocks. */
+    public static List<Quake> made(long seed, double day, double x, double z, double magnitude) {
+        Dice d = new Dice(seed);
+        Quake q = quake(d, day, x, z, 400, magnitude, Quake.Cause.INSIDE, 1, 0, 0);
+        List<Quake> out = new ArrayList<>(List.of(q));
+        if (magnitude >= AFTER_FROM) after(d, q, out);
+        return out;
+    }
+
+    /** Aftershocks of a quake made by hand, which no load explains: along the broken rock, many at first, then ever fewer. */
     private static void after(Dice d, Quake q, List<Quake> out) {
         double low = Math.max(LEAST, q.magnitude() - AFTER_LOW), high = q.magnitude() - AFTER_GAP;
         int count = d.count(Math.min(AFTER_MOST, Math.pow(10, B * (high - low))));
@@ -140,12 +225,16 @@ public final class Quakes {
         return new Quake(d.id(), day, x, z, depth, Math.max(100, depth - len / 3), m, cause, ax, az, len, main);
     }
 
-    /** Small quakes are common and strong ones rare, up to the strongest the fault can make. */
     private static double magnitude(Dice d, double low, double high) {
-        return low - Math.log10(1 - d.next() * (1 - Math.pow(10, -B * (high - low)))) / B;
+        return sized(d.next(), low, high);
     }
 
-    /** A row of random numbers that only depends on where it starts. */
+    /** Magnitude of the quake that is stronger than this share of all, when small ones are common and strong ones rare. */
+    static double sized(double share, double low, double high) {
+        return low - Math.log10(1 - share * (1 - Math.pow(10, -B * (high - low)))) / B;
+    }
+
+    /** A row of random numbers that only depends on where it starts; only for quakes made by hand. */
     private static final class Dice {
         private long s;
 

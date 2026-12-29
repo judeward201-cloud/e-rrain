@@ -21,19 +21,24 @@ import javax.imageio.ImageIO;
  * east, south, west; -1: up the slope) draws squares side by side and prints per square: slope columns, level treads, ledge risers, steep
  * faces, bare rock. --args="3d seed out.png x,z,rot,size ..." draws the blocks themselves in three dimensions with sunlight
  * and shadows, overhangs and sea caves too: each square without (top) and with them (bottom); x,z is its middle, rot where it is seen from; after size the angle from above and the height looked at may follow.
- * With -Ddry=true the water is left out, to see the sea floor.
+ * With -Ddry=true the water is left out, to see the sea floor; -Dwidth=1400 draws a finer picture (700 wide otherwise). -Dtrench=true: streams cut 24 deep on long hillsides too, notches at the shore (before G1.9.43, G1.9.42).
  * "falls" instead of "3d" draws each square without and with the worn rock round its waterfall ({@link FallRocks}), falling water too; rot is then
  * counted from looking straight at the fall.
  * "caves" is the same view with the falling water (top) and without it (bottom), to see the hollow behind it ({@link FallCaves}).
  * "rocks" instead of "3d" draws each square without and with its boulders and crags ({@link Rocks}). "flat seed out.png k,0,rot,size" shows
  * the k-th crag on level ground, in a forest (top) and on the steppe (bottom).
+ * "slide" instead of "3d" draws the ground before (top) and after (bottom) the landslide nearest to x,z that rain could set off (G4.3.4), and
+ * says how far it runs and what working it out costs.
+ * "top" does the same with the volcano nearest to x,z losing its top (G4.1.1.12), and says how much of it goes.
+ * "mud" draws the ash of a pyroclastic flow (top) and what the mudflow leaves that rain makes of it (bottom), "mudnow" the mud itself at its highest (bottom), {@link MudView}.
  */
 public final class SlopeView {
     static final int N = 256;
 
     public static void main(String[] a) throws Exception {
+        if (Boolean.getBoolean("trench")) { com.earthterrain.gen.core.Rivers.HOPELESS = 99; com.earthterrain.gen.core.Shelf.NOTCHES = false; }
         if (a[0].equals("find")) { for (int i = 1; i < a.length; i++) find(Long.parseLong(a[i])); return; }
-        if (a[0].equals("3d") || a[0].equals("rocks") || a[0].equals("flat") || a[0].equals("falls") || a[0].equals("caves")) { solid(a); return; }
+        if (a[0].equals("3d") || a[0].equals("rocks") || a[0].equals("flat") || a[0].equals("falls") || a[0].equals("caves") || a[0].equals("slide") || a[0].equals("top") || a[0].startsWith("mud")) { solid(a); return; }
         long seed = Long.parseLong(a[0]);
         ColumnSampler cs = new ColumnSampler(new RiverScan.Source(seed, Path.of("build/slopeview-" + seed)));
         BufferedImage img = new BufferedImage((a.length - 2) * (2 * N + 8), 620, BufferedImage.TYPE_INT_RGB);
@@ -47,7 +52,7 @@ public final class SlopeView {
     /** Blocks in three dimensions, seen from above at 30 degrees, parallel rays. */
     static void solid(String[] a) throws Exception {
         long seed = Long.parseLong(a[1]);
-        int vw = 700, vh = 560;
+        int vw = Integer.getInteger("width", 700), vh = vw * 4 / 5;
         BufferedImage img = new BufferedImage((a.length - 3) * (vw + 6), 2 * (vh + 6), BufferedImage.TYPE_INT_RGB);
         for (int i = 3; i < a.length; i++) for (int on = 0; on < 2; on++) {
             String[] p = a[i].split(",");
@@ -59,7 +64,9 @@ public final class SlopeView {
             Level level = new Level(on == 0 ? BiomeId.FOREST : BiomeId.COLD_STEPPE);
             var wn = new com.earthterrain.gen.core.WorldNoise(seed, com.earthterrain.gen.core.GenSettings.DEFAULT);
             if (flat) { Rocks.Rock r = level.crag(wn, Integer.parseInt(p[0])); x0 = r.x() - n / 2; z0 = r.z() - n / 2; }
-            ColumnSampler cs = new ColumnSampler(new RiverScan.Source(seed, Path.of("build/slopeview-" + seed)));
+            RiverScan.Source source = new RiverScan.Source(seed, Path.of("build/slopeview-" + seed));
+            if (a[0].equals("top") && on == 1) source.lost = List.of(top(source, Integer.parseInt(p[0]), Integer.parseInt(p[1])));
+            ColumnSampler cs = new ColumnSampler(source);
             ColumnSampler.Column[] col = new ColumnSampler.Column[n * n];
             Ground shared = new Ground(cs.rm.noise());
             int[][] face = new int[n * n][];
@@ -71,10 +78,18 @@ public final class SlopeView {
                 if (caves && on == 1) c.fallTop = Integer.MIN_VALUE;
                 shared.begin(x0 + x, z0 + z, c);
                 face[z * n + x] = new int[60];
-                for (int d = 0; d < 60; d++) face[z * n + x][d] = shared.at(d);
+                for (int d = 0; d < 60; d++) face[z * n + x][d] = c.blown == 1 && d < 3 ? RUBBLE[(int) (4 * Simplex.hash01(5, x0 + x, z0 + z))] : shared.at(d);
                 lo = Math.min(lo, c.surfaceY); hi = Math.max(hi, Math.max(c.surfaceY, Math.max(c.waterTop, c.fallTop)));
             }
             if (a[0].equals("rocks") && on == 1) hi = Math.max(hi, rocks(cs, col, face, n, x0, z0));
+            if (a[0].equals("slide")) {
+                if (on == 1) slide(seed, cs, col, face, n, x0, z0, Integer.parseInt(p[0]), Integer.parseInt(p[1]));
+                for (ColumnSampler.Column c : col) { lo = Math.min(lo, c.surfaceY); hi = Math.max(hi, c.surfaceY); }
+            }
+            if (a[0].startsWith("mud")) {
+                new MudView(cs, Integer.parseInt(p[0]), Integer.parseInt(p[1]), Long.getLong("flow", 5), 12).paint(cs, col, face, n, x0, z0, on == 0 ? 0 : a[0].equals("mudnow") ? 1 : 2);
+                for (ColumnSampler.Column c : col) hi = Math.max(hi, c.surfaceY);
+            }
             if (flat) {
                 int[] ground = new int[n * n];
                 java.util.Arrays.fill(ground, 100);
@@ -99,11 +114,11 @@ public final class SlopeView {
             double[] dir = {Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)}; // yaw 0 looks north
             double[] right = {Math.cos(yaw), 0, Math.sin(yaw)}, up = {Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), -Math.cos(yaw) * Math.sin(pitch)};
             double[] sun = {0.5 * right[0] - 0.45 * dir[0], 0.75, 0.5 * right[2] - 0.45 * dir[2]};
-            double px = n * 0.95 / vw, cy = midY;
+            double px = n * 0.95 / vw, cy = midY, back = Math.max(150, n), far = Math.max(400, 2.5 * n); // squares of kilometres too
             for (int v = 0; v < vh; v++) for (int u = 0; u < vw; u++) {
                 double a1 = (u - vw / 2.0) * px, b1 = (vh / 2.0 - v) * px;
-                double ox = n / 2.0 + a1 * right[0] + b1 * up[0] - 150 * dir[0], oy = cy + b1 * up[1] - 150 * dir[1], oz = n / 2.0 + a1 * right[2] + b1 * up[2] - 150 * dir[2];
-                int[] hit = cast(col, n, lo, hi, ox, oy, oz, dir, 400);
+                double ox = n / 2.0 + a1 * right[0] + b1 * up[0] - back * dir[0], oy = cy + b1 * up[1] - back * dir[1], oz = n / 2.0 + a1 * right[2] + b1 * up[2] - back * dir[2];
+                int[] hit = cast(col, n, lo, hi, ox, oy, oz, dir, far);
                 int rgb = 0x9cc4ee;
                 if (hit != null) {
                     ColumnSampler.Column c = col[hit[2] * n + hit[0]];
@@ -119,6 +134,79 @@ public final class SlopeView {
             }
         }
         ImageIO.write(img, "png", new File(a[2]));
+    }
+
+    private static final int[] RUBBLE = {0x6d6d66, 0x7f7a76, 0x85888a, 0x77675a};
+
+    /** The shape of the volcano nearest to a place after it has lost its top; prints how much that takes away. */
+    static com.earthterrain.gen.core.LostTop top(RiverScan.Source src, int x, int z) {
+        var v = src.noise().volcanoes.in(x - 3000, z - 3000, x + 3000, z + 3000).stream().min(java.util.Comparator.comparingDouble(o -> Math.hypot(o.x() - x, o.z() - z))).orElseThrow();
+        ColumnSampler cs = new ColumnSampler(src);
+        ColumnSampler.Column c = new ColumnSampler.Column();
+        long t0 = System.nanoTime();
+        var t = com.earthterrain.gen.core.LostTop.of(v, 7, (px, pz) -> { cs.sample(px, pz, c); return Math.max(c.surfaceY, c.waterTop); });
+        double ms = (System.nanoTime() - t0) / 1e6;
+        long gone = 0, piled = 0;
+        int far = (int) t.far(), before = 0, after = 0, reach = 0;
+        java.util.Set<Long> chunks = new java.util.HashSet<>();
+        for (int j = -far; j < far; j += 4) for (int i = -far; i < far; i += 4) {
+            int bx = (int) v.x() + i, bz = (int) v.z() + j;
+            cs.sample(bx, bz, c);
+            int cap = t.cap(bx, bz), up = t.hummock(bx, bz), cut = c.surfaceY > cap ? c.surfaceY - cap : 0;
+            if (Math.hypot(i, j) < 2 * v.crater()) { before = Math.max(before, c.surfaceY); after = Math.max(after, Math.min(c.surfaceY, cap)); }
+            gone += 16L * cut;
+            if (cut > 0) reach = Math.max(reach, (int) Math.hypot(i, j)); else piled += 16L * up;
+            if (cut > 0 || up > 0) chunks.add((long) (bx >> 4) << 32 | (bz >> 4) & 0xFFFFFFFFL);
+        }
+        System.out.printf(java.util.Locale.ROOT, "TOP %s%n%s%nlooked at in %.0f ms; %,d blocks gone, %,d of rubble, %d chunks, up to %d blocks from the middle; highest point Y %d -> %d; %.1f minutes at 4000 a tick%n",
+                v, t, ms, gone, piled, chunks.size(), reach, before, after, (gone + piled) / 4000 / 1200.0);
+        return t;
+    }
+
+    /** Lets the slide nearest to a place come down over the columns of a square, by the plan the game uses too. */
+    private static void slide(long seed, ColumnSampler cs, ColumnSampler.Column[] col, int[][] face, int n, int x0, int z0, int x, int z) {
+        long t0 = System.nanoTime();
+        var s = new com.earthterrain.slide.run.SlideWatch(cs.rm).nearest(x, z, 200, Double.NaN);
+        long t1 = System.nanoTime();
+        ColumnSampler.Column c = new ColumnSampler.Column();
+        java.util.Map<Long, Integer> kept = new java.util.HashMap<>();
+        java.util.Set<Long> wet = new java.util.HashSet<>();
+        var land = new com.earthterrain.slide.core.MudRun.Land() {
+            @Override public int height(int bx, int bz) {
+                return kept.computeIfAbsent((long) (bx & ~1) << 32 | bz & ~1 & 0xffffffffL, k -> {
+                    cs.sample(bx & ~1, bz & ~1, c);
+                    if (c.waterTop > c.surfaceY) wet.add(k);
+                    return c.surfaceY;
+                });
+            }
+
+            @Override public boolean firm(int bx, int bz) {
+                height(bx, bz);
+                return wet.contains((long) (bx & ~1) << 32 | bz & ~1 & 0xffffffffL);
+            }
+        };
+        var plan = com.earthterrain.slide.core.SlidePlan.of(s, land, 512, 2);
+        if (plan.atEdge) plan = com.earthterrain.slide.core.SlidePlan.of(s, land, 1024, 2);
+        long t2 = System.nanoTime(), film = 0;
+        for (var f : plan.film) film += f.cells().length;
+        int deep = 0, high = 0, area = 0;
+        double far = 0;
+        for (int k = 0; k < plan.end.length; k++) {
+            deep = Math.min(deep, plan.end[k]);
+            high = Math.max(high, plan.end[k]);
+            if (plan.touched[k]) area++;
+            if (plan.end[k] > 0) far = Math.max(far, Math.hypot(plan.x0 + k % plan.w * 2 - s.x(), plan.z0 + k / plan.w * 2 - s.z()));
+        }
+        System.out.printf("slide of %d cells at %.0f, %.0f (wet %.2f): %.0f blocks broke off, %.0f picked up, %.0f s, %.0f blocks far, scar %d deep, rubble up to %d, %d columns touched, square %d..%d, %d..%d; "
+                        + "found in %.1f s, worked out in %.1f s, film %d pictures, %d cell changes%n", s.cells().size(), s.x(), s.z(), s.wet(), plan.broke, plan.picked, plan.seconds(), far, -deep, high, area * 4,
+                plan.x0, plan.x0 + 2 * plan.w, plan.z0, plan.z0 + 2 * plan.h, (t1 - t0) / 1e9, (t2 - t1) / 1e9, plan.film.size(), film);
+        for (int j = 0; j < plan.h * 2; j++) for (int i = 0; i < plan.w * 2; i++) {
+            int bx = plan.x0 + i - x0, bz = plan.z0 + j - z0, k = j / 2 * plan.w + i / 2, up = plan.end[k];
+            if (bx < 0 || bz < 0 || bx >= n || bz >= n || !plan.touched[k] && up == 0) continue;
+            int[] f = face[bz * n + bx], was = f.clone();
+            for (int d = 0; d < f.length; d++) f[d] = d < up || d == 0 && up >= 0 ? (bx * 7 + bz * 13 + d * 5) % 11 < 2 ? 0x77736c : 0x6e5136 : was[Math.max(0, Math.min(was.length - 1, d - up))];
+            col[bz * n + bx].surfaceY += up;
+        }
     }
 
     /** Puts the rocks of a square into its columns and colours; returns their highest top. */

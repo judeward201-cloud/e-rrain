@@ -5,6 +5,7 @@ import com.earthterrain.gen.core.ContinentalPlan;
 import com.earthterrain.gen.core.Falls;
 import com.earthterrain.gen.core.Grid;
 import com.earthterrain.gen.core.LakeBeds;
+import com.earthterrain.gen.core.LostTop;
 import com.earthterrain.gen.core.RegionMaps;
 import com.earthterrain.gen.core.Simplex;
 import com.earthterrain.gen.core.RegionSource;
@@ -95,6 +96,22 @@ public final class ColumnSampler {
         boolean thinSoil;
         /** Over the hollow behind a waterfall ({@link FallCaves}): the stream's bed or bank on top, dry air under {@link #roofLo}. */
         public boolean fallCave;
+        /** Where a volcano blew its top off (G4.1.1.12, {@link LostTop}): 1 rubble, 2 the bare rock of the wall. */
+        public byte blown;
+
+        /** The ground ends at y, dry and bare. */
+        private void blow(int y, boolean wall) {
+            if (river || lake || waterTop > surfaceY) biome = com.earthterrain.gen.core.Biomes.landFor(temp, rain);
+            surfaceY = y;
+            height = y - 62.5;
+            waterTop = waterBeside = roofLo = fallTop = Integer.MIN_VALUE;
+            river = lake = nearLake = pond = nearSea = levee = bar = seaCave = arch = stack = nearFall = fallFoot = rubble = thinSoil = fallCave = false;
+            splay = crag = 0;
+            lip = 0;
+            ledge = wall;
+            faceSlope = wall ? 2.5 : 0;
+            blown = (byte) (wall ? 2 : 1);
+        }
 
         /** Takes over everything known of another column. */
         void set(Column o) {
@@ -103,7 +120,7 @@ public final class ColumnSampler {
             crag = o.crag; levee = o.levee; splay = o.splay; bar = o.bar; barGravel = o.barGravel; pond = o.pond; nearLake = o.nearLake;
             waterBeside = o.waterBeside; channelBed = o.channelBed; debugKind = o.debugKind; lip = o.lip; roofLo = o.roofLo; floorY = o.floorY;
             seaCave = o.seaCave; seaCliff = o.seaCliff; chalk = o.chalk; wornSea = o.wornSea; arch = o.arch; stack = o.stack; fallTop = o.fallTop; nearFall = o.nearFall;
-            fallFoot = o.fallFoot; rubble = o.rubble; thinSoil = o.thinSoil; fallCave = o.fallCave;
+            fallFoot = o.fallFoot; rubble = o.rubble; thinSoil = o.thinSoil; fallCave = o.fallCave; blown = o.blown;
         }
 
         /** Top of the ground that has no air under it: below an overhang, else the surface. */
@@ -1092,6 +1109,32 @@ public final class ColumnSampler {
      * bank.
      */
     public void sample(int x, int z, Column out) {
+        sampleWhole(x, z, out);
+        List<LostTop> lost = rm.lostTops();
+        if (lost.isEmpty()) return;
+        blow(lost, x, z, out);
+        if (out.blown != 0 || out.waterTop != Integer.MIN_VALUE || out.roofLo != Integer.MIN_VALUE || out.surfaceY <= SEA_TOP) return;
+        for (LostTop t : lost) {
+            if (!t.touches(x, z, x, z)) continue;
+            int up = t.hummock(x, z);
+            if (up > 0) out.blow(out.surfaceY + up, false);
+        }
+    }
+
+    /** Takes away what volcanoes lost with their tops, and the water that would stand open at the edge of it. Doing it twice changes nothing more. */
+    private static void blow(List<LostTop> lost, int x, int z, Column out) {
+        for (LostTop t : lost) {
+            if (!t.touches(x, z, x, z)) continue;
+            int cap = t.cap(x, z);
+            if (out.surfaceY > cap || out.waterTop > cap || out.fallTop > cap) out.blow(Math.min(cap, out.surfaceY), t.wall(x, z));
+            else if (out.waterTop > out.surfaceY) {
+                int beside = Math.min(Math.min(t.cap(x + 1, z), t.cap(x - 1, z)), Math.min(t.cap(x, z + 1), t.cap(x, z - 1)));
+                if (beside < out.waterTop) out.blow(out.waterTop, false);
+            }
+        }
+    }
+
+    private void sampleWhole(int x, int z, Column out) {
         sampleGround(x, z, out);
         if (FallCaves.ENABLED && smallRelief && out.nearFall && out.roofLo == Integer.MIN_VALUE) fallCave(x, z, out);
         // Large stacks and arches of the old coast stand in the sea (G1.7.2.1.10).
@@ -1528,6 +1571,13 @@ public final class ColumnSampler {
 
     /** Package-private for diagnostics ({@code StripDiag}). */
     void sampleCore(int x, int z, Column out) {
+        sampleOld(x, z, out);
+        List<LostTop> lost = rm.lostTops();
+        if (!lost.isEmpty()) blow(lost, x, z, out);
+    }
+
+    /** The land as it was before any volcano lost its top. */
+    private void sampleOld(int x, int z, Column out) {
         // The collected segments reach 10 cells beyond the prepared rectangle: neighbours a few blocks outside it are fine.
         if (segments == null || x < segMinX - 8 || x > segMaxX + 8 || z < segMinZ - 8 || z > segMaxZ + 8) prepareRivers(x, z, x, z);
         int slot = kept == null ? 0 : kept.slot(x, z);
@@ -1694,6 +1744,7 @@ public final class ColumnSampler {
     /** The ground, its biome and its water at a column, waterfalls as plain sheer faces. */
     private void sampleHeight(int x, int z, Column out) {
         coreSamples++;
+        out.blown = 0;
         out.nearLake = out.levee = out.pond = out.bar = false;
         out.splay = 0;
         out.nearSea = false;

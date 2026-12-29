@@ -69,4 +69,16 @@ class SteepStreamTest {
             assertEquals(0, s.above1(), s.toString());
         }
     }
+
+    /**
+     * G1.9.43: this hillside falls about 2.4 a block for over 100 blocks. Cut 24 deep everywhere ({@code Rivers.HOPELESS} out of reach) the stream was
+     * as steep as before in a trench: 339 walls of 5+ instead of 152.
+     */
+    @Test
+    void longSteepHillsideHasNoTrench() throws Exception {
+        RiverScan.Stats s = RiverScan.scan(RiverScan.Source.shared(777), -23203, -21294, -23043, -21134, null, false);
+        assertTrue(s.water() > 200, "no stream there: " + s);
+        assertTrue(s.walls() < 200, s.toString());
+        assertEquals(0, s.above2(), s.toString());
+    }
 }

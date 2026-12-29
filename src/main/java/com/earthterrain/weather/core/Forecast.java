@@ -1,5 +1,6 @@
 package com.earthterrain.weather.core;
 
+import com.earthterrain.hazard.core.BlizzardRules;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -13,14 +14,16 @@ public record Forecast(double madeAt, List<Day> days) {
     public static final int DAYS = 3, RUNS = 10;
     /** Weather comes from beyond the background grid within a day or two, so no forecast is surer than this per day. */
     static final double[] SUREST = {0.95, 0.85, 0.75};
+    /** Strength from which a blizzard is worth telling. */
+    private static final double BLIZZARD = 0.15;
     /** The parts of a day (6 h) in which the runs have to agree. */
     private static final int PARTS = 4;
 
     /**
-     * One day ahead (24 h from when the forecast was made). Temperatures °C with the runs' spread, wind m/s, chances 0-1.
+     * One day ahead (24 h from when the forecast was made). Temperatures °C with the runs' spread, wind m/s, chances 0-1 ({@code blizzard}: of one during the day).
      * {@code kind}: what falls most, {@link AtmosphereGrid#NONE} if nothing does in any run. {@code sure}: 0-1.
      */
-    public record Day(double low, double high, double spread, double wind, double cover, double wet, byte kind, double thunder, double sure) {}
+    public record Day(double low, double high, double spread, double wind, double cover, double wet, byte kind, double thunder, double blizzard, double sure) {}
 
     /**
      * Runs {@code from} (a copy, {@link WeatherGrids#copyAt}; it stays as it is) ahead for the place (x, y, z). Returns null when
@@ -57,7 +60,7 @@ public record Forecast(double madeAt, List<Day> days) {
         final int runs;
         final double[] low, high, wind;
         final boolean[][] wet;
-        final boolean[] thunder;
+        final boolean[] thunder, blizzard;
         final int[] kinds = new int[AtmosphereGrid.PRECIP_NAMES.length];
         double cover;
         int samples;
@@ -69,6 +72,7 @@ public record Forecast(double madeAt, List<Day> days) {
             java.util.Arrays.fill(high, Double.NEGATIVE_INFINITY);
             wet = new boolean[runs][PARTS];
             thunder = new boolean[runs];
+            blizzard = new boolean[runs];
         }
 
         void add(int r, int part, Instruments.Reading w) {
@@ -77,12 +81,13 @@ public record Forecast(double madeAt, List<Day> days) {
             wind[r] = Math.max(wind[r], w.windMs());
             if (w.precip() > 0.02 && w.ptype() != AtmosphereGrid.NONE) { wet[r][part] = true; kinds[w.ptype()]++; }
             thunder[r] |= SurfaceWeather.thunders(w.instability(), w.precip());
+            blizzard[r] |= BlizzardRules.power(w.windMs(), w.ptype() == AtmosphereGrid.SNOW ? w.precip() : 0, w.tempC()) >= BLIZZARD;
             cover += w.cover();
             samples++;
         }
 
         Day day(double surest) {
-            int wetRuns = 0, thunderRuns = 0;
+            int wetRuns = 0, thunderRuns = 0, blizzardRuns = 0;
             double agree = 0;
             for (int p = 0; p < PARTS; p++) {
                 int k = 0;
@@ -94,6 +99,7 @@ public record Forecast(double madeAt, List<Day> days) {
                 for (boolean b : wet[r]) any |= b;
                 if (any) wetRuns++;
                 if (thunder[r]) thunderRuns++;
+                if (blizzard[r]) blizzardRuns++;
             }
             byte kind = AtmosphereGrid.NONE;
             for (byte k = 1; k < kinds.length; k++) if (kinds[k] > (kind == 0 ? 0 : kinds[kind])) kind = k;
@@ -101,7 +107,7 @@ public record Forecast(double madeAt, List<Day> days) {
             agree = (agree + Math.abs(2.0 * wetRuns / runs - 1)) / 2;
             double spread = (deviation(low) + deviation(high)) / 2;
             return new Day(mean(low), mean(high), spread, mean(wind), cover / samples, (double) wetRuns / runs, kind,
-                    (double) thunderRuns / runs, Math.min(surest, agree / (1 + spread / 8)));
+                    (double) thunderRuns / runs, (double) blizzardRuns / runs, Math.min(surest, agree / (1 + spread / 8)));
         }
 
         private static double mean(double[] a) {
@@ -141,6 +147,7 @@ public record Forecast(double madeAt, List<Day> days) {
         String what = AtmosphereGrid.PRECIP_NAMES[d.kind], chance = String.format(" (%.0f%%)", d.wet * 100);
         String s = d.wet < 0.35 ? "Small chance of " + what + chance
                 : Character.toUpperCase(what.charAt(0)) + what.substring(1) + (d.wet < 0.7 ? " possible" : " likely") + chance;
-        return d.thunder < 0.1 ? s : s + String.format(", thunder %.0f%%", d.thunder * 100);
+        if (d.thunder >= 0.1) s += String.format(", thunder %.0f%%", d.thunder * 100);
+        return d.blizzard < 0.1 ? s : s + String.format(", blizzard %.0f%%", d.blizzard * 100);
     }
 }

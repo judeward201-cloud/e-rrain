@@ -102,6 +102,16 @@ public final class SurfaceWeather {
             return thunders(lerp(instab, k, fi - i, fj - j), lerp(precip, k, fi - i, fj - j));
         }
 
+        /** The storm over block (x, z), or null when there is neither thunder nor hail. Any thread. */
+        Storm stormAt(int x, int z) {
+            double fi = (x + 0.5 - originX) / cs - 0.5, fj = (z + 0.5 - originZ) / cs - 0.5;
+            if (fi < 0 || fj < 0 || fi >= n - 1 || fj >= n - 1) return null;
+            int i = (int) fi, j = (int) fj, k = j * n + i;
+            double in = lerp(instab, k, fi - i, fj - j), pr = lerp(precip, k, fi - i, fj - j);
+            boolean hail = ptype[(int) (fj + 0.5) * n + (int) (fi + 0.5)] == AtmosphereGrid.HAIL && pr > FALLS; // the cell, as in kindAt
+            return hail || thunders(in, pr) ? new Storm(in, pr, hail) : null;
+        }
+
         /** Wind at (x, y, z) in blocks/s toward +x and +z, and how rough the air is (0-1); null outside the grid. */
         public Wind windAt(double x, double y, double z) {
             double fi = (x - originX) / cs - 0.5, fj = (z - originZ) / cs - 0.5;
@@ -188,6 +198,12 @@ public final class SurfaceWeather {
             return s != null && s.thunderAt(x, z);
         }
 
+        /** The storm over block (x, z), for the hazards (G2.5.1); null when there is neither thunder nor hail, or no weather is simulated. */
+        public Storm stormAt(int x, int z) {
+            Snapshot s = over(x + 0.5, z + 0.5);
+            return s == null ? null : s.stormAt(x, z);
+        }
+
         /** {@link Snapshot#windAt} of the grid there, or null outside all grids. */
         public Wind windAt(double x, double y, double z) {
             Snapshot s = over(x, z);
@@ -197,6 +213,9 @@ public final class SurfaceWeather {
 
     /** What skipped days did to a column: layers of old snow melted, and layers of new snow that lie there now. */
     public record Skipped(double gone, double fresh) {}
+
+    /** A thunderstorm or hailstorm over one place: instability of the air, precipitation (0-2) and whether hail falls (as rain high up where it is cold). */
+    public record Storm(double instability, double precip, boolean hail) {}
 
     /** Wind in blocks/s and roughness of the air, 0-1. */
     public record Wind(double u, double v, double roughness) {}

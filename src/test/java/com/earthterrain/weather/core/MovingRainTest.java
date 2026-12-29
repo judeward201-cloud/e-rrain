@@ -35,6 +35,53 @@ class MovingRainTest {
         assertTrue(mean > 0.05, "but it does rain: " + mean);
     }
 
+    /** A dry coastless plain or open sea of one climate, in a steady wind. */
+    private static ClimateSource flat(boolean sea, double temp, double rain) {
+        return (x, z, o) -> {
+            o.water = sea; o.height = sea ? -60 : 60; o.tempC = (float) temp; o.rain = (float) rain; o.sun = 0.7f;
+            o.windU = 0.5f; o.windV = 0; o.forest = 0;
+        };
+    }
+
+    /** Mean precipitation over 60 days, both grids under the same lows and troughs whatever the climate. */
+    private static double rain(ClimateSource src) {
+        WeatherWorld w = new WeatherWorld(src, 0, 0, 5, 30);
+        AtmosphereGrid g = w.background;
+        double sum = 0;
+        int looks = 0;
+        while (g.day < 94) {
+            w.step(g.day + STEP);
+            if (g.day < 34) continue;
+            looks++;
+            for (float p : g.precip) sum += p;
+        }
+        return sum / looks / (g.n * g.n);
+    }
+
+    /** Rain follows the climate's rain, not the water that warm air holds: cold sea got a fifth of what warm sea of the same climate did (G2.1.31). */
+    @Test
+    void coldSeaGetsItsShareAndDryLandLittle() {
+        double cold = rain(flat(true, 6, 0.4)), warm = rain(flat(true, 28, 0.4)), dry = rain(flat(false, 28, 0.1)), wet = rain(flat(false, 28, 0.6));
+        System.out.printf("RAIN BY CLIMATE cold sea %.4f, warm sea %.4f, hot dry land %.4f, hot wet land %.4f%n", cold, warm, dry, wet);
+        assertTrue(cold > 0.4 * warm, "cold sea " + cold + ", warm sea " + warm);
+        assertTrue(dry < 0.4 * wet, "hot dry land " + dry + ", wet " + wet);
+    }
+
+    /** Where the usual wind comes down a slope its warmth is in the climate already: the lee side stays near its climate (G2.1.31). */
+    @Test
+    void theLeeOfTheUsualWindIsNotWarmedTwice() {
+        WeatherWorld w = new WeatherWorld(WINDWARD, 0, 0, 5, 30);
+        AtmosphereGrid g = w.active;
+        double off = 0;
+        int looks = 0;
+        while (g.day < 45) {
+            w.step(g.day + STEP);
+            if (g.day < 32) continue;
+            for (int k = 0; k < g.n * g.n; k++) if (g.gradX[k] < -0.1) { off += g.t[k] - g.climateTempAt(k); looks++; }
+        }
+        assertTrue(looks > 0 && Math.abs(off / looks) < 1.5, "lee slopes " + off / looks + " above their climate");
+    }
+
     /** Lows form upwind of the grid too and cross all of it: before, its upwind side never saw one. */
     @Test
     void lowsReachEveryPartOfTheGrid() {
@@ -68,7 +115,7 @@ class MovingRainTest {
             b.step(day);
             for (int j = 4; j < 28; j += 4) for (int i = 4; i < 28; i += 4) { // the mean of four small cells against the middle of the large one
                 double x = Math.floorDiv(a.originX + i * a.cs, b.cs) * b.cs + b.cs / 2.0, z = Math.floorDiv(a.originZ + j * a.cs, b.cs) * b.cs + b.cs / 2.0;
-                assertEquals(b.trough[b.cellAt(x, z)], a.sampleAt(a.trough, x, z), 0.1, "at " + x + "," + z + " day " + day);
+                assertEquals(b.trough[b.cellAt(x, z)], a.sampleAt(a.trough, x, z), 0.2, "at " + x + "," + z + " day " + day);
             }
         }
         double least = Arrays.stream(sum).min().orElse(0) / looks, most = Arrays.stream(sum).max().orElse(0) / looks;

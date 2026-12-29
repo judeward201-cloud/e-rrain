@@ -3,6 +3,7 @@ Runs on Linux and Windows and needs only Python. How it works: vault/Tools/Tests
 
   python tools/testq/shards.py run --task testAll --shard 1 --of 5          # one machine's share, with plain Gradle
   python tools/testq/shards.py merge --task testAll --of 5 --shards <dir>   # one result out of all shares
+  python tools/testq/shards.py times                                      # the last run's times, for sharing out the next one
   python tools/testq/shards.py compare [<local dir>] [<github dir>]         # by test name; exit code 1 when they differ
 """
 import argparse, collections, json, os, re, shutil, subprocess, sys, time
@@ -12,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 TASKS = {'testAll': set(), 'test': {'slow'}}   # what the task leaves out, as in build.gradle
 MOST = 20                   # machines
 UNKNOWN_SEC = 30            # a class nobody has timed yet
+NAMES = re.compile(r'[A-Za-z_][\w.]*')
 CLASSES = os.path.join('build', 'classes', 'java', 'test')
 J = 'org/junit/jupiter/'
 TESTS = {f'L{J}{n};' for n in ('api/Test', 'api/RepeatedTest', 'api/TestFactory', 'api/TestTemplate', 'params/ParameterizedTest')}
@@ -106,14 +108,16 @@ def test_classes(folder, without=()):
     return sorted(out)
 
 
-def source_classes(folder):
-    """Files with a test in them, read as text: a second look that doesn't depend on the compiled classes."""
+def source_classes(folder, without=()):
+    """Files with a test in them, read as text: a second look that doesn't depend on the compiled classes. Files that name a left-out tag
+    are not looked at: the text can't say whether a test without it remains."""
     out = []
     for d, _, files in os.walk(folder):
         for f in files:
             if not f.endswith('.java'): continue
             with open(os.path.join(d, f), encoding='utf-8') as x: t = x.read()
             t = re.sub(r'/\*.*?\*/', '', t, flags=re.S)
+            if any(re.search(rf'\bTag\(\s*"{re.escape(w)}"', t) for w in without): continue
             if re.search(r'^\s*@(Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b', t, re.M) and not re.search(r'^(public\s+)?abstract class', t, re.M):
                 out.append('.'.join(os.path.relpath(os.path.join(d, f[:-5]), folder).split(os.sep)))
     return sorted(out)
@@ -127,6 +131,38 @@ def load_times(path):
             p = l.rstrip('\n').split('\t')
             if len(p) == 2: t[p[0]] = float(p[1])
     return t
+
+
+def times_file(root):
+    """GitHub's machines are not simply slower: some classes take twice as long there, some the same. So it has times of its own."""
+    own = os.path.join(root, 'tools', 'test-times-github.tsv')
+    return own if os.path.exists(own) else os.path.join(root, 'tools', 'test-times.tsv')
+
+
+def all_times(root):
+    """The times here for every class, and GitHub's own where a run there has measured one: a class that is new there still counts."""
+    t = load_times(os.path.join(root, 'tools', 'test-times.tsv')); own = times_file(root)
+    return {**t, **load_times(own)}
+
+
+def times_command(a):
+    """Writes the times of a downloaded run to tools/test-times-github.tsv; classes that were not in it keep theirs."""
+    new = collections.Counter()
+    for name, sec, _ in read_results(a.folder): new[name.split('$')[0]] += sec
+    if not new: print(f'RESULT: no results in {a.folder}'); return 2
+    path = os.path.join(ROOT, 'tools', 'test-times-github.tsv'); all = {**(load_times(path) if os.path.exists(path) else {}), **new}
+    with open(path, 'w', encoding='utf-8', newline='\n') as f: f.writelines(f'{c}\t{max(0.1, s):.1f}\n' for c, s in sorted(all.items()))
+    print(f'{len(new)} classes, {sum(new.values()):.0f} s, written to {path}'); return 0
+
+
+def chosen(found, text):
+    """The classes asked for, all of them when nothing is named. A name that is not there is an error, never skipped."""
+    want = text.split()
+    for c in want:
+        if not NAMES.fullmatch(c): raise SystemExit(f'not a class name: {c[:80]!r}')
+    missing = sorted(set(want) - set(found))
+    if missing: raise SystemExit('these classes have no such tests here: ' + ' '.join(missing[:10]))
+    return sorted(set(want)) or found
 
 
 def split(classes, times, n):
@@ -180,9 +216,9 @@ def run_shard(a):
     save(); start = time.time()
     code, errors = gradle(root, 'testClasses')
     if code: note.update(exit=code, errors=errors or ['Gradle failed'], stage='compile'); save(); return code
-    note['classes'] = test_classes(os.path.join(root, CLASSES), TASKS[a.task])
+    note['classes'] = chosen(test_classes(os.path.join(root, CLASSES), TASKS[a.task]), os.environ.get('CLASSES', ''))
     if not note['classes']: note.update(exit=1, errors=['no test classes found'], stage='compile'); save(); return 1
-    note['plan'] = mine = split(note['classes'], load_times(os.path.join(root, 'tools', 'test-times.tsv')), a.of)[a.shard - 1]
+    note['plan'] = mine = split(note['classes'], all_times(root), a.of)[a.shard - 1]
     n = a.forks or machine_forks(); note.update(forks=n, compile=round(time.time() - start), stage='test'); save()
     print(f'Machine {a.shard} of {a.of}: {len(mine)} of {len(note["classes"])} classes, {n} at once', flush=True)
     results = os.path.join(root, 'build', 'test-results', a.task); shutil.rmtree(results, ignore_errors=True)
@@ -267,7 +303,8 @@ def summary(r):
 
 
 def merge_command(a):
-    r = merge(a.shards, a.task, a.of, source_classes(os.path.join(ROOT, 'src', 'test', 'java')))
+    only = os.environ.get('CLASSES', '').split()   # with a list the sources can't say what belongs to it; the list itself does
+    r = merge(a.shards, a.task, a.of, only or source_classes(os.path.join(ROOT, 'src', 'test', 'java'), TASKS[a.task]))
     out = os.path.abspath(a.out); shutil.rmtree(out, ignore_errors=True); os.makedirs(os.path.join(out, a.task))
     for d in sorted(os.listdir(a.shards)) if os.path.isdir(a.shards) else []:
         x = os.path.join(a.shards, d, 'xml')
@@ -308,7 +345,9 @@ def main(argv=None):
     m = sub.add_parser('merge'); m.add_argument('--shards', required=True); m.add_argument('--out', default=os.path.join(ROOT, 'build', 'test-results-github'))
     for x in (r, m): x.add_argument('--task', choices=list(TASKS), required=True); x.add_argument('--of', type=int, required=True)
     c = sub.add_parser('compare'); c.add_argument('local', nargs='?', default=os.path.join(ROOT, 'build', 'test-results', 'testAll')); c.add_argument('github', nargs='?', default=os.path.join(ROOT, 'build', 'test-results-github', 'testAll'))
+    t = sub.add_parser('times'); t.add_argument('folder', nargs='?', default=os.path.join(ROOT, 'build', 'test-results-github', 'testAll'))
     a = p.parse_args(argv)
+    if a.cmd == 'times': return times_command(a)
     if a.cmd == 'compare': return compare_command(a)
     if not 1 <= a.of <= MOST or a.cmd == 'run' and not 1 <= a.shard <= a.of: p.error('no such machine')
     return run_shard(a) if a.cmd == 'run' else merge_command(a)

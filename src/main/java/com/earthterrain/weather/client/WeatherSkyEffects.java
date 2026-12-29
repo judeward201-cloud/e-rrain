@@ -34,6 +34,7 @@ public final class WeatherSkyEffects extends DimensionSpecialEffects.OverworldEf
     @Override
     public boolean renderSnowAndRain(ClientLevel level, int ticks, float partialTick, LightTexture lightTexture,
                                      double camX, double camY, double camZ) {
+        com.earthterrain.hazard.client.BlizzardClient.draw(level, partialTick, lightTexture, camX, camY, camZ);
         // Live weather: draw rain or snow per column from the simulation (G2.3.2), or nothing under cloud only.
         com.earthterrain.weather.WeatherSync s = ClientWeather.current();
         if (s == null) return false;

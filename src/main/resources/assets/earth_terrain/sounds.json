@@ -8,12 +8,91 @@
       }
     ]
   },
+  "volcano_rumble": {
+    "subtitle": "subtitles.earth_terrain.volcano_rumble",
+    "sounds": [
+      "minecraft:ambient/weather/thunder1",
+      "minecraft:ambient/weather/thunder2",
+      "minecraft:ambient/weather/thunder3"
+    ]
+  },
+  "quake_rumble": {
+    "subtitle": "subtitles.earth_terrain.quake_rumble",
+    "sounds": [
+      "minecraft:ambient/weather/thunder1",
+      "minecraft:ambient/weather/thunder2",
+      "minecraft:ambient/weather/thunder3"
+    ]
+  },
+  "hail": {
+    "subtitle": "subtitles.earth_terrain.hail",
+    "sounds": [
+      "earth_terrain:hail1",
+      "earth_terrain:hail2",
+      "earth_terrain:hail3"
+    ]
+  },
+  "blizzard": {
+    "subtitle": "subtitles.earth_terrain.blizzard",
+    "sounds": [
+      {
+        "name": "earth_terrain:blizzard",
+        "stream": true
+      }
+    ]
+  },
   "waterfall": {
     "subtitle": "subtitles.earth_terrain.waterfall",
     "sounds": [
       {
         "name": "minecraft:item/elytra/elytra_loop",
         "stream": true
+      }
+    ]
+  },
+  "volcano_flow": {
+    "subtitle": "subtitles.earth_terrain.volcano_flow",
+    "sounds": [
+      "minecraft:ambient/weather/thunder1",
+      "minecraft:ambient/weather/thunder2",
+      "minecraft:ambient/weather/thunder3"
+    ]
+  },
+  "volcano_bomb_falls": {
+    "subtitle": "subtitles.earth_terrain.volcano_bomb_falls",
+    "sounds": [
+      "minecraft:fireworks/launch1"
+    ]
+  },
+  "volcano_bomb": {
+    "subtitle": "subtitles.earth_terrain.volcano_bomb",
+    "sounds": [
+      "minecraft:random/explode1",
+      "minecraft:random/explode2",
+      "minecraft:random/explode3",
+      "minecraft:random/explode4"
+    ]
+  },
+  "volcano_fountain": {
+    "subtitle": "subtitles.earth_terrain.volcano_fountain",
+    "sounds": [
+      "minecraft:fire/fire"
+    ]
+  },
+  "landslide": {
+    "subtitle": "subtitles.earth_terrain.landslide",
+    "sounds": [
+      {
+        "name": "minecraft:ambient/weather/thunder1",
+        "pitch": 0.6
+      },
+      {
+        "name": "minecraft:ambient/weather/thunder2",
+        "pitch": 0.6
+      },
+      {
+        "name": "minecraft:ambient/weather/thunder3",
+        "pitch": 0.6
       }
     ]
   }

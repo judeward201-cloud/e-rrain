@@ -1,4 +1,5 @@
-"""Which of moddev's mods a test viewer loads (used by testenv.ps1 client, G5.4.17).
+"""Which of moddev's mods a test viewer loads (used by testenv.ps1 client, G5.4.17), and which a server with
+all of them loads (server -AllMods, G5.4.32: --server, see below).
 
 The slot server only has mcpfabric, C2ME and Distant Horizons. A viewer with content mods (Create, ...) can't join it, so
 those are left out. Decided from the jars' own metadata, so mods the user adds later are handled too:
@@ -8,7 +9,11 @@ those are left out. Decided from the jars' own metadata, so mods the user adds l
      is client-only is never such a library: Submarine requires Sodium (on the client), but Sodium stays.
 Jars matching --keep (what the server loads too) always stay. earth_terrain-*.jar is ignored: testenv.ps1 handles it.
 
-  python viewer_mods.py <mods folder> [--keep PATTERN ...]    prints JSON: {"keep": [names], "out": {name: reason}}
+With --server, the other way round, only client-only mods are left out (Sodium crashes a dedicated server): a jar that says so
+in its neoforge.mods.toml (its minecraft and neoforge dependencies have side="CLIENT", or clientSideOnly=true), and a jar
+that requires one of those on both sides. --keep only counts for the viewer.
+
+  python viewer_mods.py <mods folder> [--server] [--keep PATTERN ...]    prints JSON: {"keep": [names], "out": {name: reason}}
 
 Only reads. Tests: python tools/testenv/test_viewer_mods.py
 """
@@ -49,7 +54,7 @@ def read_jar(source, jar=None):
                 deps = [d for v in deps.values() for d in v] if isinstance(deps, dict) else deps
                 if not nested:
                     sides = {str(d.get("side", "BOTH")).upper() for d in deps if d.get("modId") in ("minecraft", "neoforge")}
-                    jar.client_only = sides == {"CLIENT"}
+                    jar.client_only = sides == {"CLIENT"} or toml.get("clientSideOnly") is True
                 for dep in deps:
                     # "type" defaults to required; "mandatory" is the older spelling.
                     if str(dep.get("type", "required")).lower() == "required" and dep.get("mandatory", True):
@@ -59,17 +64,34 @@ def read_jar(source, jar=None):
     return jar
 
 
-def choose(jars, keep=()):
-    """jars: {file name: Jar}. Returns {file name: reason} of those to leave out."""
-    fixed = {n for n in jars if any(fnmatch.fnmatch(n.lower(), k.lower()) for k in keep)}
+def owners_of(jars):
+    """A function: file names of the other jars that have one of the mod ids."""
     owner = {}
     for name, jar in jars.items():
         for i in jar.ids:
             owner.setdefault(i, set()).add(name)
+    return lambda name, ids: {o for i in ids - jars[name].ids for o in owner.get(i, ())} - {name}
 
-    def owners(name, ids):
-        return {o for i in ids - jars[name].ids for o in owner.get(i, ())} - {name}
 
+def choose_server(jars):
+    """{file name: reason} of the jars a dedicated server can't load."""
+    owners = owners_of(jars)
+    out = {n: "client-only" for n, j in jars.items() if j.client_only}
+    changed = True
+    while changed:
+        changed = False
+        for n, j in jars.items():
+            gone = sorted(owners(n, j.requires_both) & out.keys())
+            if n not in out and gone:
+                out[n] = "needs " + ", ".join(gone)
+                changed = True
+    return out
+
+
+def choose(jars, keep=()):
+    """jars: {file name: Jar}. Returns {file name: reason} of those to leave out."""
+    fixed = {n for n in jars if any(fnmatch.fnmatch(n.lower(), k.lower()) for k in keep)}
+    owners = owners_of(jars)
     needs = {n: owners(n, j.requires) for n, j in jars.items()}
     users_of = {n: set() for n in jars}
     for n, j in jars.items():
@@ -97,6 +119,7 @@ def choose(jars, keep=()):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mods")
+    ap.add_argument("--server", action="store_true")
     ap.add_argument("--keep", nargs="*", default=[])
     a = ap.parse_args()
     jars = {}
@@ -107,7 +130,7 @@ def main():
             jars[f.name] = read_jar(f)
         except Exception as e:
             sys.exit(f"Can't read {f}: {e}")
-    out = choose(jars, a.keep)
+    out = choose_server(jars) if a.server else choose(jars, a.keep)
     print(json.dumps({"keep": [n for n in jars if n not in out], "out": out}))
 
 

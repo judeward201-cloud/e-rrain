@@ -62,6 +62,47 @@ public final class PrecipLook {
         return (float) (Math.sqrt(wet) * near * out);
     }
 
+    /** Heights down a rain curtain (0 = cloud base, 1 = ground) where its shade and opacity are set. */
+    public static final float[] CURTAIN_ROWS = {0f, 0.08f, 0.45f, 1f};
+
+    /**
+     * Half-width of a rain curtain, blocks: wider under a high base, so a tall curtain still reads as a sheet, not a
+     * pillar (G2.3.1.9). {@code r} is a 0..1 random number per cell.
+     */
+    public static double curtainHalfWidth(double drop, double r) {
+        double w = Math.max(70, Math.min(240, drop * 0.11));
+        return w * (0.75 + 0.5 * r);
+    }
+
+    /**
+     * Shade and opacity of a rain curtain at height {@code t} (0 = cloud base, 1 = ground), {brightness, alpha}:
+     * soft where it leaves the cloud, darkest grey and densest low down, a little see-through at the ground (Distant
+     * Horizons terrain is not in the depth buffer there). Darker in storms.
+     */
+    public static float[] curtainShade(float t, float storm) {
+        t = clamp(t);
+        float s = t * t * (3 - 2 * t);
+        float bright = 1 - (0.3f + 0.15f * clamp(storm)) * s;
+        float alpha = t < 0.08f ? 0.5f + 0.5f * t / 0.08f : t > 0.8f ? 1 - 0.3f * (t - 0.8f) / 0.2f : 1;
+        return new float[] {bright, alpha};
+    }
+
+    /** Brightness factor of a curtain from the rain where it falls (mm/h-like sim units): heavy rain is dark. */
+    public static float curtainDarkness(double rain) {
+        return 1 - 0.45f * (float) clamp(rain / 1.2);
+    }
+
+    /** Share of far rain and fog that is drawn for an eye with this sky light (0..1): none deep in a cave, all from a room with a window on. */
+    public static float outdoors(float open) {
+        float t = clamp(open / 0.35f);
+        return t * t * (3 - 2 * t);
+    }
+
+    /** Blocks round the eye without rain veils and fog: none under the open sky, a room's size under a roof. */
+    public static float clearRoom(float open) {
+        return 40 * (1 - clamp(open));
+    }
+
     static double clamp(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
     static float clamp(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 }

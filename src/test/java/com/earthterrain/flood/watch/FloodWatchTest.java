@@ -353,6 +353,59 @@ class FloodWatchTest {
     }
 
     @Test
+    void aPlaceKnowsTheWayOfItsRiver() {
+        Gauges find = new Land().gauges();
+        int cs = Land.S.cellSize();
+        List<Place> p = find.find(cs / 2, cs / 2, 62 * cs).stream().map(g -> find.place(g, 100)).toList();
+        Place main = p.get(0), stream = p.stream().filter(q -> q.gauge().gj() == 0).findFirst().orElseThrow();
+        assertEquals(100, main.way().length);
+        assertEquals(Gauge.key(0, -62), main.way()[0]);
+        assertEquals(Gauge.key(0, 37), main.way()[99]);
+        long[] way = stream.way();
+        assertEquals(Math.floorDiv(stream.gauge().pourX(), cs), (int) (way[0] >> 32));
+        int at = 0;
+        while (way[at] != stream.gauge().key()) at++;
+        assertEquals(Gauge.key(0, 0), way[at + 1], "on into the main river");
+        assertFalse(main.runsTo(stream) || stream.runsTo(main));
+        // 15 cells further north the main river is the same river, the stream isn't.
+        Place up = find.place(find.find(cs / 2, -15 * cs, 62 * cs).get(0), 100);
+        assertTrue(up.runsTo(main) && !main.runsTo(up) && up.same(main) && main.same(up));
+        assertFalse(up.same(stream));
+    }
+
+    @Test
+    void aGaugeTakesOverTheStateOfTheOneItFollows() {
+        FloodWatch a = new FloodWatch();
+        Gauge old = river(20), next = new Gauge(3, 9, 112, 304, 112, 304, 1100, 520, 0.5, 21, 100, new int[32], new int[32]);
+        a.watch(List.of(old));
+        Weather w = new Weather();
+        w.rain = 12;
+        for (int h = 0; h < 30; h++) a.advance(w, 1);
+        double water = a.at(old.key()).water();
+        a.watch(List.of(next), g -> old);
+        assertEquals(water, a.at(next.key()).water());
+        assertTrue(a.at(next.key()).flooding());
+        assertNull(a.at(old.key()));
+        a.rain(5);
+        assertEquals(water + 5, a.at(next.key()).water(), 1e-9);
+    }
+
+    @Test
+    void aSkyKeptForAnotherThreadReadsTheSame() {
+        Gauge g = new Gauge(9, 9, 304, 304, 304, 304, 50, 20, 0.9, 30, 40, new int[] {5, -70}, new int[] {-8, 900});
+        SkyShot s = new SkyShot();
+        s.keep(g, (x, z, out) -> { out.rain = x; out.snow = z; out.temp = x + z; out.soil = 0.25; });
+        Sky.Reading r = new Sky.Reading();
+        s.read(-70, 900, r);
+        assertEquals(-70, r.rain);
+        assertEquals(900, r.snow);
+        assertEquals(830, r.temp);
+        assertEquals(0.25, r.soil);
+        s.read(6, 6, r);
+        assertEquals(0, r.rain + r.snow + r.temp + r.soil, "nothing kept: dry");
+    }
+
+    @Test
     void gaugesAreTheSameWhereverRegionsAreAskedFirst() {
         Land a = new Land(), b = new Land();
         b.region(0, 0);

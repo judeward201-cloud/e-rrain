@@ -10,6 +10,8 @@ import java.util.List;
 /**
  * How deep the sea is at 32 to 1024 blocks from open shore, by the kind of coast (G1.9.38), on the finished region maps (49 x 49 km).
  * Every sea cell counts for the shore cell nearest to it. "seed ..." (without and with the shelf); "border seed": how far neighbour regions are apart; "lines seed x0,z0,x1,z1 ..." prints heights every 32 blocks along lines instead;
+ * -Dnotches=only: compares without and with {@link com.earthterrain.gen.core.Shelf#NOTCHES} (G1.9.42) instead of the whole shelf;
+ * "at seed x,z ..." compares every block of 161 x 161 round places;
  * "shore seed" counts blocks that are land with the shelf and sea without, or the other way round; "map seed out.png x0,z0,x1,z1" draws the depth without (left) and with.
  * gradlew runBiomeAudit -PauditMain=com.earthterrain.gen.chunk.ShoreDepthScan --args="42"
  */
@@ -25,6 +27,7 @@ public final class ShoreDepthScan {
             return;
         }
         if (a[0].equals("shore")) { shore(Long.parseLong(a[1]), a.length > 2 ? a[2] : ""); return; }
+        if (a[0].equals("at")) { at(a); return; }
         if (a[0].equals("border")) { border(Long.parseLong(a[1])); return; }
         if (a[0].equals("map")) { map(Long.parseLong(a[1]), new java.io.File(a[2]), RangeShoreScan.ints(a[3])); return; }
         for (String s : a) for (int on = 0; on < 2; on++) scan(Long.parseLong(s), on);
@@ -40,7 +43,8 @@ public final class ShoreDepthScan {
 
     /** Regions without (0) or with (1) the shelf. */
     private static RiverScan.Source source(long seed, int on) {
-        com.earthterrain.gen.core.Shelf.ENABLED = on == 1;
+        if (System.getProperty("notches") != null) com.earthterrain.gen.core.Shelf.NOTCHES = on == 1;
+        else com.earthterrain.gen.core.Shelf.ENABLED = on == 1;
         return new RiverScan.Source(seed, Path.of("build/scan-regions-" + seed));
     }
 
@@ -63,6 +67,32 @@ public final class ShoreDepthScan {
             }
             double[] d = v.stream().mapToDouble(x -> x).sorted().toArray();
             System.out.printf("border seed %d %s: %d sea cells, apart mean %.2f q90 %.2f q99 %.2f max %.1f at %d,%d%n", seed, on == 1 ? "with" : "without", d.length, Arrays.stream(d).average().orElse(0), d[d.length * 9 / 10], d[d.length * 99 / 100], worst, wx, wz);
+        }
+    }
+
+    private static void at(String[] a) {
+        RiverScan.Source[] src = new RiverScan.Source[2];
+        int w = 161;
+        int[][] y = new int[a.length][];
+        for (int on = 0; on < 2; on++) {
+            src[on] = source(Long.parseLong(a[1]), on);
+            for (int i = 2; i < a.length; i++) {
+                int[] p = RangeShoreScan.ints(a[i]), was = y[i], now = y[i] = new int[w * w];
+                ColumnSampler cs = new ColumnSampler(src[on]);
+                ColumnSampler.Column c = new ColumnSampler.Column();
+                cs.prepareRivers(p[0] - 80, p[1] - 80, p[0] + 80, p[1] + 80);
+                for (int k = 0; k < w * w; k++) { cs.sampleCore(p[0] - 80 + k % w, p[1] - 80 + k / w, c); now[k] = c.surfaceY; }
+                if (on == 0) continue;
+                int toLand = 0, toSea = 0, land = 0, moved = 0, lifted = 0, lowest = 999, lowestNow = 999;
+                for (int k = 0; k < w * w; k++) {
+                    if (was[k] < 62 && now[k] >= 62) toLand++;
+                    if (was[k] >= 62) { land++; if (now[k] < 62) toSea++; else if (now[k] != was[k]) moved++; }
+                    else if (now[k] > was[k]) lifted++;
+                    lowest = Math.min(lowest, was[k]);
+                    lowestNow = Math.min(lowestNow, now[k]);
+                }
+                System.out.printf("at %s: land %d of %d, sea to land %d, land to sea %d, land of another height %d; sea floor lifted %d, lowest y %d -> %d%n", a[i], land, w * w, toLand, toSea, moved, lifted, lowest, lowestNow);
+            }
         }
     }
 
@@ -96,6 +126,9 @@ public final class ShoreDepthScan {
         for (int q = 0; q < windows; q++) {
             int m = 0, at = 0, sum = 0;
             for (int k = 0; k < w * w; k++) if (y[0][q][k] >= 62 && y[1][q][k] < 62) { m++; at = k; sum += y[0][q][k] - 62; }
+            int other = 0, first = 0;
+            for (int k = 0; k < w * w; k++) if (y[0][q][k] >= 62 && y[1][q][k] != y[0][q][k] && other++ == 0) first = k;
+            if (other > 0) System.out.printf("  window with %d land columns of another height, first %d,%d%n", other, (q % 12 - 6) * 3000 + 1024 + first % w * 4, (q / 12 - 6) * 3000 + 1024 + first / w * 4);
             if (m > 40) System.out.printf("  window with %d land to sea, mean height before %.1f, last %d,%d%n", m, (double) sum / m, (q % 12 - 6) * 3000 + 1024 + at % w * 4, (q / 12 - 6) * 3000 + 1024 + at / w * 4);
         }
     }

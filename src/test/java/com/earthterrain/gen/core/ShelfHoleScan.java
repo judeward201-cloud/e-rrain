@@ -11,6 +11,7 @@ public final class ShelfHoleScan {
     static final int[] RULES = {0, 2, 3, 4, 5, 6};
 
     public static void main(String[] a) {
+        Shelf.NOTCHES = !Boolean.getBoolean("oldNotches"); // -DoldNotches=true: before G1.9.42
         for (String spec : a) {
             String[] p = spec.split("@");
             long seed = Long.parseLong(p[0]);
@@ -68,11 +69,28 @@ public final class ShelfHoleScan {
                 if (r == 0) sum[61]++;
                 double under = wet < 5 ? 0 : round / wet - h[c];
                 for (int q = 0; q < 3; q++) if (under >= 20 * (q + 1)) sum[62 + r * 4 + q]++;
-                if (r == 1 && under >= 60) worst.append(String.format("    notch at %d,%d: %.0f, floor round it %.0f%s%n", m.originX + i * cs + cs / 2, m.originZ + j * cs + cs / 2, h[c], round / wet, m.preHeight[c] > 2 ? " (slid off)" : ""));
+                if (r == 1 && under >= 60) worst.append(String.format("    notch at %d,%d: %.0f, floor round it %.0f%s%s%n", m.originX + i * cs + cs / 2, m.originZ + j * cs + cs / 2, h[c], round / wet, m.preHeight[c] > 2 ? " (slid off)" : "", why(m, wn, bare, c)));
             }
             if (count > 0) worst.append(String.format("    inland %d region %d,%d: %d cells away from fjords, worst %.0f lower at %d,%d (%.0f, with %.0f; %.1f C)%n", RULES[r], rx, rz, count, most,
                     m.originX + at % n * cs + cs / 2, m.originZ + at / n * cs + cs / 2, h[at], full[at], m.temp[at] * 50 - 15));
         }
+    }
+
+    /** What is near a notch: the nearest river, delta and fjord trough, in cells (up to 9). */
+    private static String why(RegionMaps m, WorldNoise wn, float[] bare, int c) {
+        float[] h = m.height.clone();
+        System.arraycopy(bare, 0, m.height, 0, bare.length);
+        int[] t = Shelf.troughs(m, List.of());
+        System.arraycopy(h, 0, m.height, 0, h.length);
+        int river = 10, delta = 10, trough = 10;
+        for (int v = -9; v <= 9; v++) for (int u = -9; u <= 9; u++) {
+            int i = c % m.n + u, j = c / m.n + v, q = j * m.n + i, d = Math.max(Math.abs(u), Math.abs(v));
+            if (i < 0 || j < 0 || i >= m.n || j >= m.n) continue;
+            if (m.river[q] != 0) river = Math.min(river, d);
+            if (m.delta != null && m.delta[q] != 0) delta = Math.min(delta, d);
+            if (t[q] >= 0) trough = Math.min(trough, d);
+        }
+        return String.format("; river %d, delta %d, trough %d cells off", river, delta, trough);
     }
 
     static float[] shelf(RegionMaps m, WorldNoise wn, float[] bare, int inland) {

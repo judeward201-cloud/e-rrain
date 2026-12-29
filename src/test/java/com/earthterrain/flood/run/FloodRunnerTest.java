@@ -111,9 +111,13 @@ class FloodRunnerTest {
     void goesOnAfterARestart() throws Exception {
         FloodRunner a = runner(FloodRunnerTest::basin);
         a.start(source());
+        // The ground comes from a thread of the lowest priority: on a busy PC long after 60 steps.
+        until(() -> a.info().volume() > 0 || stepped(a));
+        until(a::idle);
         step(a, 60);
         assertFalse(a.over());
         double before = a.info().volume();
+        assertTrue(before > 0);
         FloodShot last = a.shot();
         a.close();
         Path file = dir.resolve("floods/test.dat");
@@ -220,8 +224,8 @@ class FloodRunnerTest {
                 assertEquals(77, v.z(), 3);
                 assertEquals(4, v.depth(), 1e-6);
                 assertEquals(12, v.width(), 1.5);
-                assertEquals(2 * v.carries(), v.source(2, 1e5).most, 1e-9);
-                assertEquals(50, v.source(1000, 50).most);
+                assertEquals(2 * v.carries(), v.source(2, 1e5).most(), 1e-9);
+                assertEquals(50, v.source(1000, 50).most());
             }
             assertNull(land.nearestRiver(5000, 0).join());
         } finally {

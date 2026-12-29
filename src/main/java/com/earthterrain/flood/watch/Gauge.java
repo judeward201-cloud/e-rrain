@@ -1,5 +1,9 @@
 package com.earthterrain.flood.watch;
 
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
+
 /**
  * A place on a river where the flood watch measures, and what it needs to know of the land that drains to it. Never changes.
  *
@@ -24,8 +28,33 @@ public record Gauge(int gi, int gj, int x, int z, int pourX, int pourZ, int cell
         return key(gi, gj);
     }
 
-    static long key(int gi, int gj) {
+    /** Name of a map cell; {@code (int) (key >> 32)} and {@code (int) key} give it back. */
+    public static long key(int gi, int gj) {
         return (long) gi << 32 ^ gj & 0xFFFFFFFFL;
+    }
+
+    void write(DataOutput out) throws IOException {
+        for (int v : new int[] {gi, gj, x, z, pourX, pourZ, cells}) out.writeInt(v);
+        for (double v : new double[] {flow, rain, hours, channel}) out.writeDouble(v);
+        out.writeByte(sampleX.length);
+        for (int s = 0; s < sampleX.length; s++) {
+            out.writeInt(sampleX[s]);
+            out.writeInt(sampleZ[s]);
+        }
+    }
+
+    static Gauge read(DataInput in) throws IOException {
+        int[] i = new int[7];
+        double[] d = new double[4];
+        for (int k = 0; k < 7; k++) i[k] = in.readInt();
+        for (int k = 0; k < 4; k++) d[k] = in.readDouble();
+        int[] sx = new int[in.readUnsignedByte()], sz = new int[sx.length];
+        for (int s = 0; s < sx.length; s++) {
+            sx[s] = in.readInt();
+            sz[s] = in.readInt();
+        }
+        if (sx.length == 0 || i[6] < 1 || !(d[1] >= 0 && d[2] >= FASTEST && d[2] <= SLOWEST && d[3] >= 0 && d[3] < 1e6)) throw new IOException("a gauge with " + i[6] + " cells");
+        return new Gauge(i[0], i[1], i[2], i[3], i[4], i[5], i[6], d[0], d[1], d[2], d[3], sx, sz);
     }
 
     /**

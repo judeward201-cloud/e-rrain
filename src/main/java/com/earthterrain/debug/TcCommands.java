@@ -19,7 +19,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 
-/** /tc info, /tc map &lt;layer&gt;, /tc region status, /tc ores &lt;radius&gt;, /tc structures &lt;radius&gt;, /tc far &lt;x&gt; &lt;z&gt; &lt;chunks&gt;, /tc locate entrance [mouth|sinkhole]|cave_river, /tc genspeed [reset], /tc placed &lt;pos&gt;, /tc flood (see {@link FloodCommands}). */
+/** /tc info, /tc map &lt;layer&gt;, /tc region status, /tc ores &lt;radius&gt;, /tc structures &lt;radius&gt;, /tc far &lt;x&gt; &lt;z&gt; &lt;chunks&gt;, /tc locate entrance [mouth|sinkhole]|cave_river, /tc genspeed [reset], /tc placed &lt;pos&gt;, /tc flood (see {@link FloodCommands}), /tc volcano (see {@link VolcanoCommands}), /tc quake (see {@link QuakeCommands}), /tc hazard (see {@link com.earthterrain.hazard.HazardCommands}), /tc slide (see {@link SlideCommands}). */
 public final class TcCommands {
     private TcCommands() {}
 
@@ -45,6 +45,10 @@ public final class TcCommands {
                         .then(Commands.literal("cave_river").executes(TcCommands::locateCaveRiver)))
                 .then(Commands.literal("region").then(Commands.literal("status").executes(TcCommands::status)))
                 .then(FloodCommands.command())
+                .then(VolcanoCommands.command())
+                .then(QuakeCommands.command())
+                .then(com.earthterrain.hazard.HazardCommands.command())
+                .then(SlideCommands.command())
                 .then(Commands.literal("placed").then(Commands.argument("pos", BlockPosArgument.blockPos()).executes(TcCommands::placed))));
     }
 

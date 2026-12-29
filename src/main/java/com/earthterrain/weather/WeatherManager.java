@@ -287,6 +287,7 @@ public final class WeatherManager {
         if (started()) {
             sync(players);
             surface = new SurfaceWeather.Snapshots(grids.actives());
+            com.earthterrain.hazard.BlizzardWatch.look(level, grids, surface, forecastWorker);
         }
         double day = day(level);
         boolean frozen = frozen(level);

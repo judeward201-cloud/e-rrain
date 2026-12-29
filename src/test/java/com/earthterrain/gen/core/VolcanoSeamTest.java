@@ -33,6 +33,20 @@ class VolcanoSeamTest {
         assertTrue(old > 1.2 * young, "coast over that of a circle: " + old + " against " + young);
     }
 
+    /** The young hotspot shield of seed 8675309 at (-29123, -37489) and the older one at (-33495, -34627) lie over region borders (G4.1.1.4). */
+    @Test
+    void regionsAgreeAcrossAHotspotOnLand() {
+        WorldNoise wn = new WorldNoise(8675309, GenSettings.DEFAULT);
+        assertEquals(2, wn.volcanoes.in(-34000, -38000, -29000, -34000).stream().filter(v -> v.source() == Volcanoes.Source.HOTSPOT && !v.sea()).count());
+        RegionMaps a = RegionPipeline.generate(wn, GenSettings.DEFAULT, -4, -5);
+        for (boolean x : new boolean[] {true, false}) {
+            RegionMaps lo = x ? RegionPipeline.generate(wn, GenSettings.DEFAULT, -5, -5) : a, hi = x ? a : RegionPipeline.generate(wn, GenSettings.DEFAULT, -4, -4);
+            float[] pre = RegionSeamTest.diffs(lo, hi, lo.preHeight, hi.preHeight, x), h = RegionSeamTest.diffs(lo, hi, lo.height, hi.height, x);
+            assertEquals(0, pre[pre.length - 1], "before erosion");
+            assertTrue(RegionSeamTest.q(h, 0.99) < 20, RegionSeamTest.report("height", h));
+        }
+    }
+
     /** Length of the coast round a point over that of a circle of the same area. */
     private static double ragged(RegionMaps m, double x, double z, double reach) {
         int area = 0, edge = 0;

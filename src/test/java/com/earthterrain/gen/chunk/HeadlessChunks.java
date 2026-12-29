@@ -91,7 +91,7 @@ public final class HeadlessChunks {
     }
 
     /** Starts Minecraft's registries, without mods. Safe to call again. */
-    static synchronized void boot() {
+    public static synchronized void boot() {
         if (biomes != null) return;
         // Not the game's logging: it would write into logs/, which is in the repository.
         if (System.getProperty("log4j2.loggerContextFactory") == null) System.setProperty("log4j2.loggerContextFactory", "org.apache.logging.log4j.simple.SimpleLoggerContextFactory");

@@ -2,6 +2,7 @@ package com.earthterrain.weather.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.earthterrain.weather.core.SurfaceWeather.Snapshots;
@@ -89,6 +90,19 @@ class GameRulesWeatherTest {
         assertFalse(of(g).thunderAt(0, 0), "steady rain");
         fill(g, AtmosphereGrid.RAIN, 0.3, 12);
         assertFalse(of(g).thunderAt(0, 0), "light shower");
+    }
+
+    @Test
+    void hazardsAskForTheStormOverAPlace() {
+        AtmosphereGrid g = grid();
+        fill(g, AtmosphereGrid.RAIN, 1, 5);
+        assertNull(of(g).stormAt(0, 0), "steady rain");
+        fill(g, AtmosphereGrid.RAIN, 1, 12);
+        assertEquals(new SurfaceWeather.Storm(12, 1, false), of(g).stormAt(0, 0));
+        fill(g, AtmosphereGrid.HAIL, 1, 12);
+        assertEquals(new SurfaceWeather.Storm(12, 1, true), of(g).stormAt(0, 0));
+        assertNull(of(g).stormAt(1_000_000, 0), "far from every player");
+        assertNull(of().stormAt(0, 0), "no grid at all");
     }
 
     // ---- /weather ----
@@ -181,6 +195,21 @@ class GameRulesWeatherTest {
         double one = nanos(of(eight[0])), many = nanos(of(eight));
         java.nio.file.Files.writeString(java.nio.file.Path.of("build/rain-check.txt"), String.format("%.0f ns with 1 grid, %.0f ns with 8%n", one, many));
         assertTrue(many < 5000, "ns per check: " + many); // generous: the computer is shared
+    }
+
+    @Test
+    void aStormCheckIsCheap() throws java.io.IOException {
+        AtmosphereGrid g = grid();
+        fill(g, AtmosphereGrid.HAIL, 1, 12);
+        Snapshots s = of(g);
+        double best = 1e9, sum = 0;
+        for (int round = 0; round < 5; round++) {
+            long t0 = System.nanoTime();
+            for (int i = 0; i < 1_000_000; i++) sum += s.stormAt(i % 3000 - 1500, i / 3000 % 3000 - 1500).instability();
+            best = Math.min(best, (System.nanoTime() - t0) / 1e6);
+        }
+        java.nio.file.Files.writeString(java.nio.file.Path.of("build/storm-check.txt"), String.format("%.0f ns%n", best));
+        assertTrue(sum > 0 && best < 5000, "ns per check: " + best);
     }
 
     private static double nanos(Snapshots s) {

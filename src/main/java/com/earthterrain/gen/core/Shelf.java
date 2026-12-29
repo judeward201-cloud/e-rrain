@@ -30,6 +30,12 @@ public final class Shelf {
     /** A trough reaches this many cells in from the coast before erosion; land that sank nearer to it only slid off into deep water. 0: all counts. */
     static int INLAND = 2;
 
+    /** Debug switch for comparisons; always true in game. */
+    public static volatile boolean NOTCHES = true;
+    /** A cell beside land this far (blocks) below the sea floor {@link #RING} cells round it begins to be a notch; twice as far, it is evened out whole. */
+    private static final double NOTCH = 20;
+    private static final int RING = 3;
+
     /** Depth at {@code t} shelf widths from the shore. */
     static double depth(double t) {
         return t <= 1 ? 2 + (EDGE - 2) * Math.cbrt(t * t) : EDGE + (FOOT - EDGE) * Grid.smoothstep(1, 1 + 2 * SLOPE, t);
@@ -97,7 +103,40 @@ public final class Shelf {
                 if (up > 0) m.height[c] = (float) (raw + w * up);
             }
         });
+        if (NOTCHES) notches(m, land, trough);
         m.bare = bare; // the slope stays that of the bare floor too: cliffs at the shore are drawn from it
+    }
+
+    /**
+     * Evens out narrow notches right at the shore (G1.9.42): cells beside land, which the shelf leaves alone, that lie far below the floor round them.
+     * The shoreline stays: it is drawn from the bare floor, and a lift only counts under water. Fjords, deltas and river mouths keep their depth.
+     */
+    private static void notches(RegionMaps m, int[] land, int[] trough) {
+        int n = m.n, cs = m.cellSize;
+        float[] h = m.height.clone();
+        Helpers.rows(n, j -> {
+            if (j < RING || j >= n - RING) return;
+            for (int i = RING; i < n - RING; i++) {
+                int c = j * n + i;
+                if (h[c] > -NOTCH || land[c] < 0 || !floor(m, c) || far(c, land[c], n) > 1.5) continue;
+                double w = trough[c] < 0 ? 1 : Grid.smoothstep(TROUGH_LO, TROUGH_HI, far(c, trough[c], n) * cs);
+                if (w <= 0) continue;
+                double round = 0;
+                int wet = 0;
+                boolean mouth = false;
+                for (int v = -RING; v <= RING && !mouth; v++) for (int u = -RING; u <= RING; u++) {
+                    int q = c + v * n + u;
+                    int off = Math.max(Math.abs(u), Math.abs(v));
+                    if (m.delta != null && m.delta[q] != 0 || off <= 2 && m.river[q] != 0) { mouth = true; break; }
+                    if (off < RING || h[q] > -3 || m.isLake(q)) continue;
+                    round += h[q];
+                    wet++;
+                }
+                if (mouth || wet < 5) continue;
+                double under = round / wet - h[c];
+                if (under > NOTCH) m.height[c] = (float) (h[c] + w * under * Grid.smoothstep(NOTCH, 2 * NOTCH, under));
+            }
+        });
     }
 
     /** The cells (each its own index, else -1) of troughs that glaciers cut below the sea: sunk land that reaches in from the old coast, down to its mouth. */

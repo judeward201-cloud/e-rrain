@@ -39,6 +39,14 @@ public final class RiverScan {
             }
         }
 
+        /** Volcanoes without their tops (G4.1.1.12). */
+        public volatile java.util.List<com.earthterrain.gen.core.LostTop> lost = java.util.List.of();
+
+        @Override
+        public java.util.List<com.earthterrain.gen.core.LostTop> lostTops() {
+            return lost;
+        }
+
         public Source(long seed, Path dir) {
             this.seed = seed;
             this.wn = new WorldNoise(seed, s);
@@ -295,6 +303,7 @@ public final class RiverScan {
             switch (args[a]) {
                 case "--norocks" -> com.earthterrain.gen.core.RockField.ENABLED = false;
                 case "--novolcanoes" -> com.earthterrain.gen.core.Volcanoes.ENABLED = false;
+                case "--nolandhotspots" -> com.earthterrain.gen.core.Volcanoes.LAND_HOTSPOTS = false;
                 case "--nocanyons" -> com.earthterrain.gen.core.RockField.CANYONS = false;
                 case "--nolakebeds" -> com.earthterrain.gen.core.LakeBeds.ENABLED = false;
                 case "--nodeltas" -> com.earthterrain.gen.core.Deltas.ENABLED = false;

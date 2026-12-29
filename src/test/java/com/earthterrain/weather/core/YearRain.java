@@ -36,6 +36,9 @@ public final class YearRain {
         final double[] wet, orog, conv, inst, sys, front, wOrog, wConv, wInst, wSys, wFront, trough, wTrough, temp, wind, humid, cloudy;
         final double[] snowy, hail, thunder;
         final int[] spell, longestWet, dry, longestDry, spells;
+        /** Days with some rain per cell, and whether it rained on the day so far. */
+        final int[] wetDays;
+        final boolean[] today;
         double top, looks;
 
         Sums(AtmosphereGrid g, int edge, int years) {
@@ -45,7 +48,7 @@ public final class YearRain {
             wOrog = new double[c]; wConv = new double[c]; wInst = new double[c]; wSys = new double[c]; wFront = new double[c]; trough = new double[c]; wTrough = new double[c];
             temp = new double[c]; wind = new double[c]; humid = new double[c]; cloudy = new double[c];
             snowy = new double[c]; hail = new double[c]; thunder = new double[c];
-            spell = new int[c]; longestWet = new int[c]; dry = new int[c]; longestDry = new int[c]; spells = new int[c];
+            spell = new int[c]; longestWet = new int[c]; wetDays = new int[c]; today = new boolean[c]; dry = new int[c]; longestDry = new int[c]; spells = new int[c];
         }
 
         void step(int year, double share) {
@@ -63,11 +66,11 @@ public final class YearRain {
                     double d2 = (x - l.x) * (x - l.x) + (z - l.z) * (z - l.z), r2 = l.radius * l.radius;
                     near += l.depth * Math.exp(-d2 / r2); s += l.depth * Math.exp(-d2 / (0.36 * r2));
                 }
-                double restless = AtmosphereGrid.SETTLED + (1 - AtmosphereGrid.SETTLED) * Math.max(g.trough[k], Math.min(1, near / 5));
+                double restless = Math.max(g.trough[k], Math.min(1, near / 5));
                 int il = Math.max(0, i - 1), ir = Math.min(n - 1, i + 1), jl = Math.max(0, j - 1), jr = Math.min(n - 1, j + 1);
                 double div = ((g.u[j * n + ir] - g.u[j * n + il]) / (ir - il) + (g.v[jr * n + i] - g.v[jl * n + i]) / (jr - jl)) * AtmosphereGrid.REF_CELL_BLOCKS / g.cs;
                 double o = restless * Math.min(5, 50 * Math.max(0, g.u[k] * g.gradX[k] + g.v[k] * g.gradZ[k] - g.usualSlope[k])), cv = restless * Math.min(4, 8 * Math.max(0, -div - g.usualConv[k]));
-                double in = restless * 0.6 * g.instab[k] * (g.cWater[k] ? 0.6 : 0.5 + 0.8 * Math.max(0, diur)), p = g.precip[k];
+                double in = restless * 0.6 * g.instab[k] * (g.cWater[k] ? 1.5 : 0.5 + 0.8 * Math.max(0, diur)), p = g.precip[k];
                 s *= AtmosphereGrid.LOW_LIFT;
                 double tr = AtmosphereGrid.TROUGH_LIFT * g.trough[k];
                 trough[k] += tr; wTrough[k] += p * tr;
@@ -77,7 +80,9 @@ public final class YearRain {
                 temp[k] += g.t[k]; wind[k] += w; humid[k] += g.humidityRatio(k);
                 top = Math.max(top, w);
                 if (g.cover[k] > 0.5) cloudy[k]++;
+                if (looks % 24 == 1) today[k] = false;
                 if (p > WET) {
+                    if (!today[k]) { today[k] = true; wetDays[k]++; }
                     wet[k]++;
                     if (g.ptype[k] == AtmosphereGrid.SNOW) snowy[k]++;
                     if (g.ptype[k] == AtmosphereGrid.HAIL) hail[k]++;
@@ -120,6 +125,9 @@ public final class YearRain {
             System.out.printf("  rain over the climate's: a tenth under %.2f, quarter %.2f, half %.2f, three quarters %.2f, nine tenths %.2f, most %.1f; under a third %.0f%%, over three times %.0f%% of cells; misplaced %.0f%% of the rain%n",
                     sorted[m / 10], sorted[m / 4], sorted[m / 2], sorted[m * 3 / 4], sorted[m * 9 / 10], sorted[m - 1],
                     100.0 * Arrays.stream(ratio).filter(r -> r < 1 / 3.0).count() / m, 100.0 * Arrays.stream(ratio).filter(r -> r > 3).count() / m, 100 * misplaced(in));
+            int[] land = Arrays.stream(in).filter(k -> !g.cWater[k]).toArray(), sea = Arrays.stream(in).filter(k -> g.cWater[k]).toArray();
+            System.out.printf("  days with some rain %.0f%%, on land %.0f%% (rain %.4f), on water %.0f%% (rain %.4f)%n", days(in), days(land), Arrays.stream(land).mapToDouble(this::rain).average().orElse(0),
+                    days(sea), Arrays.stream(sea).mapToDouble(this::rain).average().orElse(0));
             System.out.printf("  wettest tenth of cells gets %.0f%% of the rain, the climate gives its wettest %.0f%%; with the climate r %.2f (logarithms)%n",
                     100 * topShare(Arrays.stream(in).mapToDouble(this::rain).toArray()), 100 * topShare(Arrays.stream(in).mapToDouble(k -> g.cRain[k]).toArray()),
                     r(Arrays.stream(in).mapToDouble(k -> Math.log(rain(k) + 1e-4)).toArray(), Arrays.stream(in).mapToDouble(k -> Math.log(g.cRain[k] + 0.02)).toArray()));
@@ -164,6 +172,9 @@ public final class YearRain {
             for (int k : in) off += Math.abs(rain(k) / r - g.cRain[k] / cl) / 2;
             return off;
         }
+
+        /** Share of days with some rain, %. */
+        private double days(int[] of) { return 2400 * Arrays.stream(of).mapToDouble(k -> wetDays[k]).average().orElse(0) / looks; }
 
         private double sum(int[] of, double[] f) { double s = 0; for (int k : of) s += f[k]; return s; }
 

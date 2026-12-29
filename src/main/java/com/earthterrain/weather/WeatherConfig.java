@@ -27,7 +27,34 @@ public final class WeatherConfig {
                 .defineInRange("shelterFactor", 1.0, 0, 1);
         SHIP_GUSTS = b.comment("Strength of gusts and turbulence. 0 = steady wind.").defineInRange("turbulenceFactor", 1.0, 0, 2);
         b.pop();
+        b.push("volcanoes");
+        ERUPTIONS = b.comment("Volcanoes erupt now and then. With smoke, rumbling, shaking, lava and, from steep ones, pyroclastic flows.").define("eruptions", true);
+        ERUPTION_LO = b.comment("Minecraft days between two eruptions of the same active volcano: each has its own number between these two. Sleeping ones",
+                "wait ten times as long. A change moves every eruption, past and coming ones.").defineInRange("daysBetweenMin", 60.0, 20, 100_000);
+        ERUPTION_HI = b.defineInRange("daysBetweenMax", 120.0, 20, 100_000);
+        DESTROY_BUILDS = b.comment("Volcanoes may destroy what players built: pyroclastic flows burn what can burn, lava also buries the rest. Off: no player's block",
+                "changes. Land from before the mod kept track of player blocks then keeps everything but plants, snow and trees.").define("destroyBuilds", true);
+        b.pop();
         SPEC = b.build();
+    }
+
+    private static final ModConfigSpec.BooleanValue ERUPTIONS, DESTROY_BUILDS;
+    private static final ModConfigSpec.DoubleValue ERUPTION_LO, ERUPTION_HI;
+
+    public static boolean eruptions() {
+        return SPEC.isLoaded() && ERUPTIONS.get();
+    }
+
+    public static boolean destroyBuilds() {
+        return SPEC.isLoaded() && DESTROY_BUILDS.get();
+    }
+
+    public static double eruptionDaysMin() {
+        return ERUPTION_LO.get();
+    }
+
+    public static double eruptionDaysMax() {
+        return ERUPTION_HI.get();
     }
 
     private static final ModConfigSpec.BooleanValue SHIP_WIND;

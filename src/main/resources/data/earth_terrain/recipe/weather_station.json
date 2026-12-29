@@ -1,0 +1,39 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "A": {
+      "item": "earth_terrain:anemometer"
+    },
+    "L": {
+      "item": "minecraft:lightning_rod"
+    },
+    "U": {
+      "item": "earth_terrain:rain_gauge"
+    },
+    "T": {
+      "item": "earth_terrain:thermometer"
+    },
+    "E": {
+      "item": "minecraft:ender_eye"
+    },
+    "B": {
+      "item": "earth_terrain:barometer"
+    },
+    "I": {
+      "tag": "c:ingots/iron"
+    },
+    "D": {
+      "item": "minecraft:redstone_block"
+    }
+  },
+  "pattern": [
+    "ALU",
+    "TEB",
+    "IDI"
+  ],
+  "result": {
+    "count": 1,
+    "id": "earth_terrain:weather_station"
+  }
+}

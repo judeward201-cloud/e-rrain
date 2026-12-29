@@ -3,6 +3,7 @@
 // Brings the small cloud picture up to the screen's size without letting clouds bleed over the edges of blocks.
 uniform sampler2D Cloud;
 uniform sampler2D Place;
+uniform sampler2D Rain; // goes over the cloud
 uniform sampler2D SceneDepth; // before water and glass
 uniform sampler2D NowDepth;   // the same in the first part; with water and glass in the second
 uniform sampler2D DhDepthTex;
@@ -27,6 +28,12 @@ in vec2 uv;
 out vec4 color;
 
 const float FAR_AWAY = 1e5;
+
+// Lightning inside a cloud (blue): its own light, not the pack's.
+vec3 glow(vec4 c) {
+    // Never brighter than white, or a pack's bloom would blow it up.
+    return vec3(0.72, 0.82, 1.0) * c.a * (1.0 - exp(-1.9 * c.b / max(c.a, 1e-4)));
+}
 
 // Sunlight and sky light (red and green, times a) in the pack's colours.
 vec3 packLight(vec2 share, float a, float gain) {
@@ -66,7 +73,7 @@ void main() {
         float ndc = texelFetch(Place, px, 0).r * 2.0 - 1.0, far = 2.0 * 20000.0 * 0.5 / (20000.5 - ndc * 19999.5) / perRay;
         if (far > real) color.a *= behind;
         color.rgb *= color.a;
-        color.rgb = packLight(color.rg, color.a, 0.6);
+        color.rgb = packLight(color.rg, color.a, 0.6) + glow(color);
         // Things fade out within the cloud the camera is in.
         float veil = Inside.x * (1.0 - exp(-0.096 * real));
         vec3 around = texture(Shaded, uv).rgb * mix(0.4, 1.0, Inside.y);
@@ -78,18 +85,23 @@ void main() {
     vec2 at = gl_FragCoord.xy / float(Scale) - 0.5;
     ivec2 corner = ivec2(floor(at)), last = textureSize(Cloud, 0) - 1;
     vec2 f = at - vec2(corner);
-    vec4 sum = vec4(0.0);
-    float weight = 1e-6;
+    vec4 sum = vec4(0.0), wet = vec4(0.0);
+    float weight = 1e-6, wetWeight = 1e-6;
     for (int j = -1; j <= 2; j++) for (int i = -1; i <= 2; i++) {
         ivec2 q = clamp(corner + ivec2(i, j), ivec2(0), last);
         vec2 ends = texelFetch(Place, q, 0).rg;
         vec4 c = texelFetch(Cloud, q, 0);
         vec2 tent = max(vec2(0.0), 2.0 - abs(vec2(i, j) - f));
         float w = tent.x * tent.y;
+        float off = abs(ends.x - dist) / (0.04 * min(dist, ends.x) + 0.5), same = w / (1.0 + off * off * 200.0);
+        vec4 r = texelFetch(Rain, q, 0);
+        // The march didn't know the water: less rain in front of it than in front of the ground below, or of the sky.
+        if (r.a > 0.0 && real < 0.9 * ends.x) r *= (1.0 - pow(1.0 - min(r.a, 0.999), real / min(ends.x, 3000.0))) / r.a;
+        wet += r * same;
+        wetWeight += same;
         // A ray that ended elsewhere still counts if its cloud is in front of both ends.
         if (ends.y > 0.95 * min(dist, ends.x)) {
-            float off = abs(ends.x - dist) / (0.04 * min(dist, ends.x) + 0.5);
-            w /= 1.0 + off * off * 200.0;
+            w = same;
             if (ends.y > dist) c = vec4(0.0);
         }
         if (behind > 0.0 && ends.y > real) c *= behind;
@@ -97,10 +109,13 @@ void main() {
         weight += w;
     }
     color = sum / weight;
-    if (color.a < 0.002) discard;
+    wet /= wetWeight;
+    if (max(color.a, wet.a) < 0.002) discard;
     if (Part == 0) {
         // A pack's sun is many times brighter than white: even 3% of it would shine through a thick cloud.
-        color *= min(1.12, 1.0 / color.a);
-        color.rgb = packLight(color.rg, color.a, 1.0);
+        color *= min(1.12, 1.0 / max(color.a, 1e-4));
+        color.rgb = packLight(color.rg, color.a, 1.0) + glow(color);
+        wet.rgb = packLight(wet.rg, wet.a, 1.0) + glow(wet);
     }
+    color = wet + color * (1.0 - wet.a);
 }

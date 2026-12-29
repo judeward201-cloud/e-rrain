@@ -59,6 +59,18 @@ public final class RegionManager implements com.earthterrain.gen.core.RegionSour
     public final AtomicLong generated = new AtomicLong(), totalMs = new AtomicLong(), hits = new AtomicLong();
     public final Map<String, AtomicLong> stageTotals = new ConcurrentHashMap<>();
 
+    private volatile java.util.List<com.earthterrain.gen.core.LostTop> lostTops = java.util.List.of();
+
+    @Override
+    public java.util.List<com.earthterrain.gen.core.LostTop> lostTops() {
+        return lostTops;
+    }
+
+    /** From now on land is made with these volcanoes' tops gone. */
+    public void lostTops(java.util.List<com.earthterrain.gen.core.LostTop> all) {
+        lostTops = java.util.List.copyOf(all);
+    }
+
     private RegionManager(long seed, GenSettings s) {
         this.seed = seed;
         this.settings = s;

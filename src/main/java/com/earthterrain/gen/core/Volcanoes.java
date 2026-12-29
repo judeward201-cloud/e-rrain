@@ -6,7 +6,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Volcanoes (G4.1.1.1, G4.1.1.2, shapes only): vents open where the plates melt rock ({@link Plates#melt}) and, in the sea,
- * also where a plate drifts over a hotspot. Each piles up a volcano on the ground or sea floor around it before erosion, so rivers, ice and slopes wear it like all other land. How long that has gone on is
+ * also where a plate drifts over a hotspot. A very few large hotspots lie under land too (G4.1.1.4). Each piles up a volcano on the ground or sea floor around it before erosion, so rivers, ice and slopes wear it like all other land. How long that has gone on is
  * its age: old ones are cut by gullies and their craters filled in, young ones are smooth. A pure function of seed and
  * position: a point reads only the vents near it, so regions, plan tiles and chunks agree.
  */
@@ -47,13 +47,36 @@ public final class Volcanoes {
     static final int HOT_CELL = 40960, HOT_LINE = 7;
     static final double HOT_CHANCE = 0.6, HOT_STEP0 = 2400, HOT_STEP1 = 4500, HOT_R0 = 1500, HOT_R1 = 3200;
 
+    /**
+     * Hotspots under land (G4.1.1.4), far fewer than under the sea: spacing (blocks), at most one in each cell; how many places are
+     * tried in a cell, and how many volcanoes must fit there. Vents stay further from a plate border than any other volcano.
+     */
+    static final int LAND_CELL = 204800, LAND_TRIES = 500, LAND_LINE = 5, LAND_LEAST = 2;
+    static final double LAND_STEP0 = 4200, LAND_STEP1 = 6000, LAND_BORDER = Plates.ARC_OFF + Plates.ARC_W;
+    /** Radius range (blocks) of those shields, share of shields, share of its height the oldest has lost; how far (radii) all ground is dry land. */
+    static final double LAND_R0 = 2800, LAND_R1 = 3600, LAND_SHIELDS = 0.92, LAND_WORN = 0.4, LAND_DRY = 1.3;
+    private static final double[] LAND_RINGS = {0.5, LAND_DRY, 0.9, 1.1, 0.7};
+    /** No ground it covers is higher (blocks), and on average none above {@link #GROUND_HI}: never on a high range. */
+    static final double LAND_HI = 650;
+    /** Share of a cell at its edges where no line starts, so that lines of two cells stay apart. */
+    static final double LAND_EDGE = 0.14;
+    /** Land (km2) a line may shut in at most ({@link #dammed}). */
+    static final double LAND_DAMMED = 4;
+    /** Land (km2) round a line, out to {@link #HOLLOW_REACH} radii, that may lie in hollows that were there before ({@link #hollows}). */
+    static final double LAND_HOLLOW = 35, HOLLOW_REACH = 1.6;
+    /** No line gets further than this from the cell it starts in (blocks). */
+    private static final double LAND_REACH = LAND_LINE * (LAND_STEP1 + 600) + LAND_R1 * 2.5;
+    /** Tools and tests switch the hotspots under land off to compare. */
+    public static volatile boolean LAND_HOTSPOTS = true;
+
     /** What feeds a volcano. */
     public enum Source { ARC, RIFT, HOTSPOT }
 
     /** Vent, ground level it grows from, height and radius of the pile, crater radius and depth, age 0 (fresh) .. 1 (long dead).
-     *  {@code sea}: stands on the sea floor; {@code cut}: height waves planed it down to before it sank, or infinity. */
+     *  {@code sea}: stands on the sea floor; {@code cut}: height waves planed it down to before it sank, or infinity.
+     *  {@code id} only shifts the noise and may be shared; {@code key} is unique in a world ({@link #key}). */
     public record Volcano(double x, double z, boolean shield, Source source, boolean sea, double base, double height, double radius,
-                          double crater, double depth, double age, double cut, int id) {
+                          double crater, double depth, double age, double cut, int id, long key) {
         public boolean rift() {
             return source == Source.RIFT;
         }
@@ -64,7 +87,7 @@ public final class Volcanoes {
         }
 
         /** Height of the fresh pile over {@link #base} at distance r; goes on falling past the radius. */
-        double profile(double r) {
+        public double profile(double r) {
             if (r >= crater) return slope(r);
             double t = r / crater;
             return slope(crater) - depth * (shield ? 1 - t * t * t * t : 1 - t * t);
@@ -94,7 +117,7 @@ public final class Volcanoes {
 
     private final WorldNoise wn;
     private final long seed;
-    private final ConcurrentHashMap<Long, Volcano[]> vents = new ConcurrentHashMap<>(), lines = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Volcano[]> vents = new ConcurrentHashMap<>(), lines = new ConcurrentHashMap<>(), landLines = new ConcurrentHashMap<>();
     /** {@link #near} of the grid cells asked for last, by the low bits of their position. Others are put together again, always the same. */
     private final Near[] near = new Near[NEAR * NEAR];
     private static final int NEAR = 64;
@@ -138,7 +161,7 @@ public final class Volcanoes {
             base += Terrain.ground(wn, wn.settings, x + r * Math.cos(a), z + r * Math.sin(a), 0) / 9;
         }
         if (base < GROUND_LO || base > GROUND_HI) return NONE;
-        return new Volcano[]{new Volcano(x, z, shield, onRift ? Source.RIFT : Source.ARC, false, base, height, radius, crater, depth, age, Double.POSITIVE_INFINITY, cx * 31 + cz)};
+        return new Volcano[]{new Volcano(x, z, shield, onRift ? Source.RIFT : Source.ARC, false, base, height, radius, crater, depth, age, Double.POSITIVE_INFINITY, cx * 31 + cz, key(0, cx, cz))};
     }
 
     /** A volcano on the sea floor, or none if the coast or the shelf is too close. {@code k}, a, b: where its random numbers come from. */
@@ -160,7 +183,7 @@ public final class Volcanoes {
         // The crust under an old volcano cools and sinks. One that stood above the sea was planed off by waves first.
         boolean flat = age > PLANED && base + fresh > 15;
         double cut = flat ? -10 - 120 * (age - PLANED) : Double.POSITIVE_INFINITY;
-        return new Volcano[] {new Volcano(x, z, shield, source, true, base, fresh * (1 - sinking(age)), radius, crater, flat ? 0 : depth, age, cut, id)};
+        return new Volcano[] {new Volcano(x, z, shield, source, true, base, fresh * (1 - sinking(age)), radius, crater, flat ? 0 : depth, age, cut, id, key(hot ? k : 0, a, b))};
     }
 
     /** The line of volcanoes a hotspot has left on the plate drifting over it: the further the plate has carried one, the older. */
@@ -192,6 +215,151 @@ public final class Volcanoes {
         return known;
     }
 
+    /** Where the numbers {@code k} of {@link #key} begin for hotspots under land: their cells are others than those of the sea. */
+    private static final int LAND_KEY = 64;
+
+    /** A number no other volcano of the world has: its grid cell, and its place in the line ({@code k} > 0) if a hotspot made it. */
+    static long key(int k, int cx, int cz) {
+        return (long) k << 56 | (cx & 0xFFFFFFFL) << 28 | cz & 0xFFFFFFFL;
+    }
+
+    /** The line of volcanoes a hotspot has left on land, or none: the first place tried in the cell where enough of them fit. */
+    private Volcano[] landLine(int cx, int cz) {
+        long key = ((long) cx << 32) ^ (cz & 0xFFFFFFFFL);
+        Volcano[] known = landLines.get(key);
+        if (known != null) return known;
+        List<Volcano> out = new ArrayList<>();
+        for (int t = 0; t < LAND_TRIES && out.size() < LAND_LEAST; t++) {
+            out.clear();
+            int h = 1000 + 100 * t; // its own block of random numbers
+            double u = hash(h, cx, cz), w = hash(h + 1, cx, cz);
+            if (Math.min(u, w) < LAND_EDGE || Math.max(u, w) > 1 - LAND_EDGE) continue;
+            double x = (cx + u) * LAND_CELL, z = (cz + w) * LAND_CELL;
+            double[] p = RangeField.beltCoords(wn, x, z);
+            Plates.Plate plate = wn.plates.plateAt(p[0], p[1]);
+            for (int k = 0; k < LAND_LINE; k++) {
+                double a = 2 * Math.PI * hash(h + 10 * k + 10, cx, cz), r = 600 * hash(h + 10 * k + 11, cx, cz);
+                Volcano v = onLand(x + r * Math.cos(a), z + r * Math.sin(a), k, h + 10 * k + 12, cx, cz);
+                if (v != null) out.add(v);
+                else if (k == 0) break; // the youngest one is what a player comes to see
+                double[] d = wn.plates.drift(plate, p[0], p[1]);
+                double speed = Math.hypot(d[0], d[1]);
+                if (speed < 0.05) break;
+                double step = Grid.lerp(LAND_STEP0, LAND_STEP1, Grid.clamp(speed, 0, 1));
+                x += step * d[0] / speed;
+                z += step * d[1] / speed;
+                p = RangeField.beltCoords(wn, x, z);
+                if (!plate.equals(wn.plates.plateAt(p[0], p[1]))) break;
+            }
+            if (out.size() < LAND_LEAST) continue;
+            double[] hollow = hollows(out.toArray(NONE));
+            if (hollow[0] > LAND_DAMMED || hollow[1] > LAND_HOLLOW) out.clear();
+        }
+        landLines.put(key, known = out.size() < LAND_LEAST ? NONE : out.toArray(NONE));
+        return known;
+    }
+
+    /** The k-th volcano of a hotspot under land, or null where a plate border, water, high ground or another volcano is too close. */
+    private Volcano onLand(double x, double z, int k, int h, int cx, int cz) {
+        double[] p = RangeField.beltCoords(wn, x, z);
+        if (wn.plates.borderDistance(p[0], p[1]) < LAND_BORDER) return null;
+        boolean shield = hash(h, cx, cz) < LAND_SHIELDS;
+        double size = hash(h + 1, cx, cz), steep = hash(h + 2, cx, cz), wide = hash(h + 3, cx, cz), deep = hash(h + 4, cx, cz);
+        double age = Grid.clamp((k + 0.6 * hash(h + 5, cx, cz)) / (LAND_LINE - 1), 0, 1);
+        double radius = shield ? Grid.lerp(LAND_R0, LAND_R1, size) : Grid.lerp(STEEP_R0, STEEP_R1, 0.5 + 0.5 * size);
+        double height = radius * (shield ? Grid.lerp(0.09, 0.11, steep) : Grid.lerp(0.27, 0.34, steep)) * (1 - LAND_WORN * age);
+        double crater = shield ? radius * Grid.lerp(0.08, 0.14, wide) : Grid.lerp(110, 190, wide);
+        double depth = shield ? Grid.lerp(25, 50, deep) : crater * Grid.lerp(0.4, 0.6, deep);
+        double base = Terrain.ground(wn, wn.settings, x, z, 0) / 9;
+        if (base * 9 < GROUND_LO || base * 9 > LAND_HI) return null;
+        for (int ring = 0; ring < LAND_RINGS.length; ring++) for (int i = 0, n = ring == 0 ? 8 : 24; i < n; i++) {
+            double t = i * 2 * Math.PI / n, r = radius * LAND_RINGS[ring];
+            double g = Terrain.ground(wn, wn.settings, x + r * Math.cos(t), z + r * Math.sin(t), 0);
+            if (g < GROUND_LO || r < radius && g > LAND_HI) return null;
+            if (ring == 0) base += g / 9;
+        }
+        if (base > GROUND_HI) return null;
+        // The others were here first: they stay as they are.
+        int vx = (int) Math.floor(x / CELL), vz = (int) Math.floor(z / CELL);
+        for (int dz = -2; dz <= 2; dz++) for (int dx = -2; dx <= 2; dx++) for (Volcano o : vent(vx + dx, vz + dz)) if (Math.hypot(o.x - x, o.z - z) < 1.1 * (o.radius + radius)) return null;
+        Volcano v = new Volcano(x, z, shield, Source.HOTSPOT, false, base, height, radius, crater, depth, age, Double.POSITIVE_INFINITY, cx * 263 + cz * 37 + k * 7 + 90000, key(LAND_KEY + k, cx, cz));
+        // Lava runs further on some sides: where it does, it must not get to the sea either.
+        for (double r = LAND_DRY + 0.05; r < 1.6; r += 0.05) for (int i = 0; i < 48; i++) {
+            double t = i * Math.PI / 24, px = x + r * radius * Math.cos(t), pz = z + r * radius * Math.sin(t);
+            if (base + v.profile(distance(v, px, pz)) > -FOOT && Terrain.ground(wn, wn.settings, px, pz, 0) < GROUND_LO) return null;
+        }
+        return v;
+    }
+
+    /** Grid (blocks) on which {@link #hollows} looks, and how far round the line. */
+    private static final int DAM_CELL = 512, DAM_ROUND = 10240;
+
+    /**
+     * Land (km2) that a line shuts in: hollows at least 25 blocks deeper than without it, craters left out. The plan's rivers cross a
+     * wide hollow at one level, straight and side by side, so a line must not close a valley.
+     */
+    double dammed(Volcano[] line) {
+        return hollows(line)[0];
+    }
+
+    /**
+     * {@link #dammed}, and the land (km2) round the line that lay 25 blocks or more deep in a hollow without it. In a wide old hollow the straight
+     * rivers are there already, and a volcano turns them along its foot: a straight canyon wall 1.5 km long (seed 42, -161900, -333570).
+     */
+    double[] hollows(Volcano[] line) {
+        double x0 = 1e18, z0 = 1e18, x1 = -1e18, z1 = -1e18;
+        for (Volcano v : line) { x0 = Math.min(x0, v.x); z0 = Math.min(z0, v.z); x1 = Math.max(x1, v.x); z1 = Math.max(z1, v.z); }
+        int i0 = (int) Math.floor((x0 - DAM_ROUND) / DAM_CELL), j0 = (int) Math.floor((z0 - DAM_ROUND) / DAM_CELL);
+        int w = (int) Math.ceil((x1 + DAM_ROUND) / DAM_CELL) - i0, d = (int) Math.ceil((z1 + DAM_ROUND) / DAM_CELL) - j0, shut = 0, hollow = 0;
+        double[] before = new double[w * d], after = new double[w * d];
+        boolean[] crater = new boolean[w * d], round = new boolean[w * d];
+        for (int c = 0; c < w * d; c++) {
+            double x = (i0 + c % w + 0.5) * DAM_CELL, z = (j0 + c / w + 0.5) * DAM_CELL;
+            before[c] = Terrain.ground(wn, wn.settings, x, z, 0);
+            after[c] = grow(line, x, z, before[c]);
+            for (Volcano v : line) {
+                double r = Math.hypot(x - v.x, z - v.z);
+                if (r < 1.3 * v.crater) crater[c] = true;
+                if (r < HOLLOW_REACH * v.radius) round[c] = true;
+            }
+        }
+        double[] old = fill(before, w, d), now = fill(after, w, d);
+        for (int c = 0; c < w * d; c++) {
+            if (!crater[c] && now[c] - after[c] > 25 && now[c] - old[c] > 25) shut++;
+            if (round[c] && old[c] - before[c] > 25) hollow++;
+        }
+        double km2 = (DAM_CELL / 1000.0) * (DAM_CELL / 1000.0);
+        return new double[] {shut * km2, hollow * km2};
+    }
+
+    /** Heights at which water would stand (Priority-Flood); it leaves at the grid's edge and in the sea. */
+    private static double[] fill(double[] h, int w, int d) {
+        double[] out = new double[h.length];
+        java.util.Arrays.fill(out, Double.NaN);
+        java.util.PriorityQueue<double[]> open = new java.util.PriorityQueue<>((a, b) -> Double.compare(a[0], b[0]));
+        for (int c = 0; c < h.length; c++) if (h[c] <= 0 || c % w == 0 || c % w == w - 1 || c < w || c >= h.length - w) { out[c] = h[c]; open.add(new double[] {h[c], c}); }
+        while (!open.isEmpty()) {
+            double[] e = open.poll();
+            int c = (int) e[1];
+            for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+                int i = c % w + dx, j = c / w + dz;
+                if (i < 0 || j < 0 || i >= w || j >= d || !Double.isNaN(out[j * w + i])) continue;
+                out[j * w + i] = Math.max(e[0], h[j * w + i]);
+                open.add(new double[] {out[j * w + i], j * w + i});
+            }
+        }
+        return out;
+    }
+
+    /** Volcanoes of the hotspots under land that may stand in or reach into a block rectangle. */
+    private List<Volcano> landLines(double x0, double z0, double x1, double z1) {
+        List<Volcano> out = new ArrayList<>();
+        if (!LAND_HOTSPOTS) return out;
+        for (int cz = (int) Math.floor((z0 - LAND_REACH) / LAND_CELL); cz <= Math.floor((z1 + LAND_REACH) / LAND_CELL); cz++)
+            for (int cx = (int) Math.floor((x0 - LAND_REACH) / LAND_CELL); cx <= Math.floor((x1 + LAND_REACH) / LAND_CELL); cx++) java.util.Collections.addAll(out, landLine(cx, cz));
+        return out;
+    }
+
     private double hash(int k, int cx, int cz) {
         return Simplex.hash01(seed + k, cx, cz);
     }
@@ -207,6 +375,7 @@ public final class Volcanoes {
         for (int dz = -2; dz <= 2; dz++) for (int dx = -2; dx <= 2; dx++) for (Volcano w : vent(cx + dx, cz + dz)) if (reaches(w, cx, cz)) out.add(w);
         int hx = (int) Math.floor(bx / HOT_CELL), hz = (int) Math.floor(bz / HOT_CELL);
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) for (Volcano w : line(hx + dx, hz + dz)) if (reaches(w, cx, cz)) out.add(w);
+        for (Volcano w : landLines(cx * (double) CELL, cz * (double) CELL, (cx + 1.0) * CELL, (cz + 1.0) * CELL)) if (reaches(w, cx, cz)) out.add(w);
         Volcano[] v = out.isEmpty() ? NONE : out.toArray(NONE);
         near[slot] = new Near(cx, cz, v);
         return v;
@@ -231,7 +400,11 @@ public final class Volcanoes {
 
     /** Ground at height h with the volcanoes near the point piled up on it. */
     double grow(double bx, double bz, double h) {
-        for (Volcano v : near(bx, bz)) {
+        return grow(near(bx, bz), bx, bz, h);
+    }
+
+    private double grow(Volcano[] volcanoes, double bx, double bz, double h) {
+        for (Volcano v : volcanoes) {
             double r = distance(v, bx, bz), fade = 1 - Grid.smoothstep(FADE, REACH, r / v.radius);
             if (fade <= 0) continue;
             double rough = 3 + 7 * v.age;
@@ -317,6 +490,7 @@ public final class Volcanoes {
             for (Volcano v : vent(cx, cz)) if (v.x >= x0 && v.x < x1 && v.z >= z0 && v.z < z1) out.add(v);
         for (int cz = (int) Math.floor(z0 / HOT_CELL) - 1; cz <= Math.floor(z1 / HOT_CELL) + 1; cz++) for (int cx = (int) Math.floor(x0 / HOT_CELL) - 1; cx <= Math.floor(x1 / HOT_CELL) + 1; cx++)
             for (Volcano v : line(cx, cz)) if (v.x >= x0 && v.x < x1 && v.z >= z0 && v.z < z1) out.add(v);
+        for (Volcano v : landLines(x0, z0, x1, z1)) if (v.x >= x0 && v.x < x1 && v.z >= z0 && v.z < z1) out.add(v);
         return out;
     }
 }

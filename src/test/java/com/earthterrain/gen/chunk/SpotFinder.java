@@ -18,9 +18,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>Deterministic: the area is scanned in tiles in a fixed order on a {@code step} grid, and matches closer than
  * {@code spacing} to an earlier one are dropped. Results are cached in memory and in {@code build/spotfinder/} by seed,
- * {@link RegionStore#GENERATOR_VERSION}, area and kind, so a code change without a version bump keeps old spots:
- * delete that folder then (the tests that use the spots still check them, so a stale spot fails loudly, never passes
- * silently).
+ * {@link RegionStore#GENERATOR_VERSION}, a hash of the compiled code that makes the columns, a hash of the flags a test can
+ * change, area and kind (G5.4.33). So changed code is scanned anew, and the files of other code are removed at the first use.
  */
 public final class SpotFinder {
     private SpotFinder() {}
@@ -196,13 +195,38 @@ public final class SpotFinder {
 
     private static final Map<String, List<Spot>> MEMO = new ConcurrentHashMap<>();
     static Path cacheDir = Path.of("build", "spotfinder");
+    private static String code;
+
+    /** Start of every file name of this code. Works the hash out once a process, and then removes the files of other code. */
+    static synchronized String codeTag() {
+        if (code == null) {
+            code = "v" + RegionStore.GENERATOR_VERSION + "-" + RegionCache.columnCode(SpotFinder.class, RiverScan.Source.class);
+            prune(cacheDir, code);
+        }
+        return code;
+    }
+
+    /** Removes the cache files in {@code dir} that don't start with {@code tag}; leaves everything else there alone. */
+    static void prune(Path dir, String tag) {
+        if (!Files.isDirectory(dir)) return;
+        try (var all = Files.list(dir)) {
+            for (Path f : all.toList()) {
+                String n = f.getFileName().toString();
+                // "<seed>_v52_..." is the name before the hash was added.
+                if (n.startsWith(tag + "-") || !n.matches("(v\\d+-|-?\\d+_v\\d+_).*\\.(txt|tmp\\d+_\\d+)") || !Files.isRegularFile(f)) continue;
+                Files.deleteIfExists(f);
+            }
+        } catch (IOException | java.io.UncheckedIOException e) {
+            // another run is clearing up too
+        }
+    }
 
     /**
      * Spots of {@code kind} in [minX, maxX] x [minZ, maxZ] on a {@code step} grid, at least {@code spacing} apart
      * (Chebyshev), at most {@code max} of them, in scan order.
      */
     public static List<Spot> find(long seed, int minX, int minZ, int maxX, int maxZ, int step, int spacing, int max, Kind kind) {
-        String key = seed + "_v" + RegionStore.GENERATOR_VERSION + "_" + minX + "_" + minZ + "_" + maxX + "_" + maxZ
+        String key = codeTag() + "-" + RegionCache.switchHash() + "_" + seed + "_" + minX + "_" + minZ + "_" + maxX + "_" + maxZ
                 + "_" + step + "_" + spacing + "_" + max + "_" + kind.name();
         return MEMO.computeIfAbsent(key, k -> {
             List<Spot> disk = readCache(k);

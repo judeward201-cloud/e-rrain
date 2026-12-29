@@ -177,6 +177,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
         RegionManager rm = manager();
         ColumnSampler sampler = new ColumnSampler(rm);
         Surface surface = new Surface(rm.noise);
+        List<com.earthterrain.gen.core.LostTop> lost = rm.lostTops();
         Aquifers water = pads == null ? null : aquifers(rm, entrances(rm));
         ChunkPos pos = chunk.getPos();
         int x0 = pos.getMinBlockX(), z0 = pos.getMinBlockZ();
@@ -236,6 +237,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
             for (int dz = 0; dz < 16; dz++) for (int dx = 0; dx < 16; dx++) bottom.setBlockState(dx, 0, dz, Blocks.BEDROCK.defaultBlockState(), false);
         }
         Heightmap.primeHeightmaps(chunk, EnumSet.of(Heightmap.Types.OCEAN_FLOOR_WG, Heightmap.Types.WORLD_SURFACE_WG));
+        if (!lost.isEmpty()) com.earthterrain.volcano.run.LostTops.made(chunk, lost);
     }
 
     /** Moves the ground of a column under or beside a house. Water, overhangs and caves by the sea stay as they are. */

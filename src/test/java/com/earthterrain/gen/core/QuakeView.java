@@ -2,6 +2,8 @@ package com.earthterrain.gen.core;
 
 import com.earthterrain.quake.core.Faults;
 import com.earthterrain.quake.core.Quake;
+import com.earthterrain.quake.core.QuakeRate;
+import com.earthterrain.quake.core.QuakeWatch;
 import com.earthterrain.quake.core.Quakes;
 import com.earthterrain.quake.core.Shaking;
 import java.awt.BasicStroke;
@@ -19,11 +21,69 @@ import javax.imageio.ImageIO;
  * Faults and earthquakes on a map (G4.2.1), and how often they are felt.
  * gradlew runBiomeAudit -PauditMain=com.earthterrain.gen.core.QuakeView --args="map seed out.png half-size days" draws the land before erosion,
  * the faults by kind and all quakes of that many days, the strongest with the lines its shaking reaches.
+ * --args="rates years seed ..." counts the same per setting, and times what the server does.
  * --args="often years seed ..." counts, on land by distance from the nearest fault, how often a player feels a quake.
  */
 public final class QuakeView {
     public static void main(String[] a) throws Exception {
-        if (a[0].equals("often")) often(a); else map(a);
+        if (a[0].equals("often")) often(a);
+        else if (a[0].equals("rates")) rates(a);
+        else map(a);
+    }
+
+    /** Per setting: how often a player on land notices a quake in a year, over all places and beside faults; and what the server pays (G4.2.2). */
+    private static void rates(String[] a) {
+        int years = Integer.parseInt(a[1]);
+        double[] from = {3, 5, 6, 8};
+        for (QuakeRate rate : QuakeRate.values()) {
+            if (rate == QuakeRate.NEVER || System.getProperty("rate") != null && !rate.name().equals(System.getProperty("rate"))) continue;
+            double[][] n = new double[3][4];
+            int[] places = new int[3];
+            List<Integer> each = new java.util.ArrayList<>();
+            for (int i = 2; i < a.length; i++) {
+                WorldNoise wn = new WorldNoise(Long.parseLong(a[i]), GenSettings.DEFAULT);
+                Quakes quakes = new Quakes(wn, rate.times);
+                for (int z = -40_000; z <= 40_000; z += 8000) for (int x = -40_000; x <= 40_000; x += 8000) {
+                    if (Terrain.ground(wn, GenSettings.DEFAULT, x, z, 0) <= 0) continue;
+                    double d = quakes.faults.distance(x, z, 20_000);
+                    int k = d <= 2000 ? 0 : d <= 8000 ? 1 : 2, felt = 0;
+                    places[k]++;
+                    for (Quake q : quakes.between(0, years * 96, x, z, 3)) {
+                        felt++;
+                        for (int t = 0; t < 4; t++) if (Shaking.at(q, x, z, 0) >= from[t]) n[k][t] += 1.0 / years;
+                    }
+                    each.add(felt);
+                }
+            }
+            each.sort(null);
+            int all = each.size();
+            System.out.printf("%s: a year (96 days), firm rock, strength 3+, 5+, 6+, 8+; middle place feels %.1f%n", rate, each.get(all / 2) / (double) years);
+            String[] names = {"fault within 2000", "2000 to 8000", "further"};
+            double[] sum = new double[4];
+            for (int k = 0; k < 3; k++) {
+                int p = Math.max(1, places[k]);
+                System.out.printf("  %-18s %3d places: %.2f  %.2f  %.2f  %.3f%n", names[k], places[k], n[k][0] / p, n[k][1] / p, n[k][2] / p, n[k][3] / p);
+                for (int t = 0; t < 4; t++) sum[t] += n[k][t] / all;
+            }
+            System.out.printf("  %-18s %3d places: %.2f  %.2f  %.2f  %.3f%n", "all land", all, sum[0], sum[1], sum[2], sum[3]);
+        }
+        // Ten players far apart for 20 minutes: what the server thread does, and what the background does.
+        Quakes quakes = new Quakes(new WorldNoise(42, GenSettings.DEFAULT), QuakeRate.OFTEN.times);
+        long[] back = new long[3];
+        QuakeWatch w = new QuakeWatch((f, t, p) -> {
+            long t0 = System.nanoTime();
+            List<Quake> got = quakes.near(f, t, p);
+            long took = System.nanoTime() - t0;
+            back[0]++; back[1] += took; back[2] = Math.max(back[2], took);
+            return java.util.concurrent.CompletableFuture.completedFuture(got);
+        });
+        List<double[]> places = new java.util.ArrayList<>();
+        for (int k = 0; k < 10; k++) places.add(new double[] {k * 9000 - 40_000, k * 5000 % 23_000});
+        long t0 = System.nanoTime();
+        int ticks = 24_000;
+        for (int t = 0; t < ticks; t++) w.tick(100 + t / 24000.0, places);
+        System.out.printf("10 players: server thread %.2f us a tick; background %d questions, first (longest) %.0f ms, others %.2f ms each%n",
+                (System.nanoTime() - t0 - back[1]) / 1e3 / ticks, back[0], back[2] / 1e6, (back[1] - back[2]) / 1e6 / Math.max(1, back[0] - 1));
     }
 
     private static final Color[] KINDS = {new Color(0xD0201C), new Color(0xE07A1A), new Color(0xE8C800), new Color(0x2060E8)};

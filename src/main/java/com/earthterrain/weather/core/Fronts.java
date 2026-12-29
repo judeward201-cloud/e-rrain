@@ -127,7 +127,7 @@ public final class Fronts {
                 double along = clamp(tc, start, lc);
                 double off2 = sq(dx - along * cx) + sq(dz - along * cz);
                 double band = Math.exp(-off2 / sq(0.12 * r)) * (1 - 0.5 * (along - start) / Math.max(1, lc - start));
-                e.lift += 9 * s * band;
+                e.lift += 5.4 * s * band;
                 e.instab += 5 * s * band;
                 e.squall = Math.max(e.squall, s * band);
             }
@@ -136,7 +136,7 @@ public final class Fronts {
             if (tw > start - 0.3 * r && tw < lw + 0.5 * r) {
                 double along = clamp(tw, start, lw);
                 double off2 = sq(dx - along * wx) + sq(dz - along * wz);
-                e.lift += 5 * s * Math.exp(-off2 / sq(0.35 * r));
+                e.lift += 3 * s * Math.exp(-off2 / sq(0.35 * r));
             }
 
             // Air masses: warm sector between the warm and cold fronts (turning toward the equator side), cooler air behind

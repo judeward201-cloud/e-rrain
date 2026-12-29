@@ -77,7 +77,7 @@ public final class FarColumn<T> {
         boolean crown = false;
         if (trees && dry) {
             Tree tree = tree(col.biome);
-            if (tree != null && col.faceSlope < 1.2 && col.crag < 0.5 && Simplex.hash01(sampler.rm.seed() ^ 0x7EE5L, x >> 2, z >> 2) < treeCover(col.biome)) {
+            if (tree != null && col.blown == 0 && col.faceSlope < 1.2 && col.crag < 0.5 && Simplex.hash01(sampler.rm.seed() ^ 0x7EE5L, x >> 2, z >> 2) < treeCover(col.biome)) {
                 int h = crownHeight(col.biome) + (int) (3 * Simplex.hash01(sampler.rm.seed() ^ 0x7EE6L, x >> 2, z >> 2));
                 if (s + h + 1 < maxY) {
                     crown = true;

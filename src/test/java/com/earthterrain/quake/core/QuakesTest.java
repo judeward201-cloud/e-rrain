@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-/** G4.2.1: faults on plate borders, quakes from seed and day alone, and how they are felt. */
+/** G4.2.1: faults on plate borders, quakes from load alone, and how they are felt. */
 class QuakesTest {
     private static final WorldNoise WN = new WorldNoise(42, GenSettings.DEFAULT);
 
@@ -56,44 +56,88 @@ class QuakesTest {
         b.between(900, 901, 50_000, 0, 3); // asked in another order
         List<Quake> parts = new ArrayList<>();
         for (double d = 100; d < 160; d += 2.5) parts.addAll(b.between(d, d + 2.5, x, z, 3));
-        assertTrue(whole.size() > 5, "quakes " + whole.size());
+        assertTrue(whole.size() > 3, "quakes " + whole.size());
         assertEquals(whole, parts);
         assertEquals(whole.size(), whole.stream().map(Quake::id).distinct().count());
         assertNotEquals(whole, new Quakes(new WorldNoise(43, GenSettings.DEFAULT), 1).between(100, 160, x, z, 3));
         assertTrue(new Quakes(WN, 0).between(0, 1000, x, z, 3).isEmpty());
-        assertTrue(a.between(-200, -100, x, z, 3).size() > 0, "days before the first one work too");
+        // Days long gone, after others were asked for; and looking ahead changes nothing.
+        assertEquals(whole, a.between(100, 160, x, z, 3));
+        List<Quake> later = a.ahead().between(901, 960, x, z, 3);
+        assertEquals(later, b.between(901, 960, x, z, 3));
+        assertEquals(whole, b.ahead().between(100, 160, x, z, 3));
+    }
+
+    /** All of 64 x 64 km in 300 days, without the volcanoes'. */
+    private static final List<Quake> ALL = new ArrayList<>();
+    static {
+        Quakes q = new Quakes(WN, 1);
+        for (int tz = -1; tz < 1; tz++) for (int tx = -1; tx < 1; tx++) ALL.addAll(q.in(tx, tz, 0, 300));
     }
 
     @Test
     void smallQuakesAreCommonAndStrongOnesRare() {
-        Quakes q = new Quakes(WN, 1);
-        int small = 0, middle = 0, after = 0;
-        Map<Long, Quake> all = new HashMap<>();
-        for (int cz = -6; cz < 6; cz++) for (int cx = -6; cx < 6; cx++) for (int s = 0; s < 60; s++) for (Quake k : q.drawn(cx, cz, s)) all.put(k.id(), k);
-        for (Quake k : all.values()) {
-            assertTrue(k.magnitude() >= Quakes.LEAST && k.magnitude() <= 7.2, "magnitude " + k.magnitude());
-            assertTrue(k.top() <= k.depth());
-            if (k.aftershock()) {
-                after++;
-                Quake m = all.get(k.main());
-                assertTrue(k.day() >= m.day() && k.day() <= m.day() + Quakes.SPAN && k.magnitude() <= m.magnitude() - Quakes.AFTER_GAP + 1e-9);
-                assertTrue(Math.hypot(k.x() - m.x(), k.z() - m.z()) < m.length());
-            } else if (k.magnitude() < 3.8) small++; else if (k.magnitude() < 4.8) middle++;
+        int small = 0, middle = 0, strong = 0, after = 0;
+        Map<Long, Quake> byId = new HashMap<>();
+        for (Quake k : ALL) assertNull(byId.put(k.id(), k));
+        for (Quake k : ALL) {
+            assertTrue(k.magnitude() >= 2.4 && k.magnitude() <= 7.2 + 1e-9, "magnitude " + k.magnitude());
+            assertTrue(k.top() <= k.depth() || k.top() == 100);
+            if (k.magnitude() < 3.8) small++; else if (k.magnitude() < 4.8) middle++; else strong++;
+            Quake m = byId.get(k.main());
+            if (m == null) continue;
+            after++;
+            assertTrue(k.day() >= m.day() && k.magnitude() < m.magnitude());
         }
-        assertTrue(middle > 30 && after > 10, middle + " " + after);
-        assertEquals(Math.pow(10, Quakes.B), small / (double) middle, 2.5);
+        assertTrue(small > 4 * middle && middle > 3 * strong && strong > 5 && after > 20, small + " " + middle + " " + strong + ", aftershocks " + after);
     }
 
     @Test
     void quakesGatherAtFaults() {
+        Faults f = new Faults(WN);
+        long near = ALL.stream().filter(k -> f.distance(k.x(), k.z(), 6000) < 6000).count();
+        assertTrue(near > 0.9 * ALL.size(), near + " of " + ALL.size());
+    }
+
+    /** No draw: a spot that broke is quiet until it is full again, and the load says when. */
+    @Test
+    void loadSaysWhatComes() {
         Quakes q = new Quakes(WN, 1);
-        int near = 0, all = 0;
-        for (int cz = -6; cz < 6; cz++) for (int cx = -6; cx < 6; cx++) for (int s = 0; s < 40; s++) for (Quake k : q.drawn(cx, cz, s)) {
-            if (k.cause() == Quake.Cause.VOLCANO || k.aftershock()) continue;
-            all++;
-            if (q.faults.distance(k.x(), k.z(), 6000) < 6000) near++;
+        Quake seen = ALL.stream().filter(k -> k.day() > 50 && k.magnitude() > 4 && k.cause() != Quake.Cause.INSIDE).findFirst().orElseThrow();
+        Quakes.Load before = at(q, seen, seen.day() - 1e-6), after = at(new Quakes(WN, 1), seen, seen.day() + 1e-6);
+        assertTrue(before.full() > 0.999, "full before it breaks: " + before.full());
+        assertEquals(seen.day(), before.quake().day(), 1e-4);
+        assertTrue(after.full() < 0.01 && after.quake().day() > seen.day() + 5, "empty after: " + after);
+    }
+
+    /** The spot nearest to full of those where a quake was. */
+    private static Quakes.Load at(Quakes q, Quake k, double day) {
+        List<Quakes.Load> there = q.loads(day, k.x(), k.z(), 0).stream().filter(l -> l.quake().alongX() == k.alongX() && l.quake().alongZ() == k.alongZ()
+                && Math.hypot(l.quake().x() - k.x(), l.quake().z() - k.z()) < 1 && Math.abs(l.quake().depth() - k.depth()) < 1).toList();
+        assertEquals(1, there.size());
+        return there.get(0);
+    }
+
+    @Test
+    void volcanoesShakeMostWhenMagmaRises() {
+        Quakes q = new Quakes(WN, 1);
+        int warning = 0, quiet = 0;
+        double warned = 0, rest = 0;
+        for (var v : WN.volcanoes.in(-40_000, -40_000, 40_000, 40_000)) {
+            if (com.earthterrain.volcano.core.Activity.of(v) != com.earthterrain.volcano.core.Activity.ACTIVE) continue;
+            for (long n = 0; n < 4; n++) {
+                var e = q.clock().eruption(v, n);
+                double from = Math.max(0, e.smoke() - 20);
+                for (Quake k : q.between(from, e.end(), v.x(), v.z(), 0.5)) {
+                    if (k.cause() != Quake.Cause.VOLCANO || Math.hypot(k.x() - v.x(), k.z() - v.z()) > v.radius() * 0.6) continue;
+                    assertTrue(k.magnitude() <= Quakes.VOLCANO_MAX);
+                    if (k.day() > e.smoke()) warning++; else quiet++;
+                }
+                warned += e.end() - e.smoke();
+                rest += e.smoke() - from;
+            }
         }
-        assertTrue(near > 0.9 * all, near + " of " + all);
+        assertTrue(quiet > 5 && warning / warned > 3 * quiet / rest, warning + " in " + warned + " days, " + quiet + " in " + rest);
     }
 
     @Test

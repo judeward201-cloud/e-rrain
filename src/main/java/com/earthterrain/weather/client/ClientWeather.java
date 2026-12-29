@@ -60,9 +60,11 @@ public final class ClientWeather {
         if (s == null) return;
         float rainTarget = s.precip() > SurfaceWeather.FALLS ? Math.min(1, 0.25f + s.precip() * 0.75f) : 0;
         float thunderTarget = SurfaceWeather.thunders(s.instability(), s.precip()) ? Math.min(1, (s.instability() - 8) / 6) : 0;
-        float fogTarget = Math.max(s.fog(), s.ptype() == AtmosphereGrid.SNOW
+        // Fog that lies on the land is drawn with the clouds.
+        float fogTarget = Math.max(CloudLayer.landFogOn() ? 0 : s.fog(), s.ptype() == AtmosphereGrid.SNOW
                 ? Math.min(1, s.precip() * Math.min(1, (float) Math.hypot(s.windU(), s.windV()))) // blizzard
                 : 0);
+        fogTarget = Math.max(fogTarget, com.earthterrain.hazard.client.BlizzardClient.mist());
         rain = ease(rain, rainTarget, 0.01f);
         thunder = ease(thunder, thunderTarget, 0.01f);
         fog = ease(fog, fogTarget, 0.01f);
@@ -79,6 +81,7 @@ public final class ClientWeather {
         // Dense fog: visibility down to ~24 blocks.
         float far = e.getFarPlaneDistance();
         float want = far + (24 - far) * fog;
+        want *= com.earthterrain.hazard.client.BlizzardClient.breath((float) e.getPartialTick());
         if (want < far) {
             e.setFarPlaneDistance(want);
             e.setNearPlaneDistance(Math.min(e.getNearPlaneDistance(), want * 0.1f));
@@ -95,7 +98,9 @@ public final class ClientWeather {
     /** Eased local values: cloud cover, storm strength, mist (0..1). */
     static float cover() { return darkness; }
     static float storm() { return storm; }
-    static float mist() { return fog; }
+    public static float mist() { return fog; }
+    /** Share of the sky that is grey, 0..1. */
+    public static float overcast() { return live() ? SkyTint.overcast(darkness, storm) : 0; }
 
     /** The overcast/storm grey right now, from the light the clouds are lit with. */
     static float[] grey(float partial) {
@@ -106,9 +111,10 @@ public final class ClientWeather {
     public static void fogColour(ViewportEvent.ComputeFogColor e) {
         if (!live() || e.getCamera().getFluidInCamera() != FogType.NONE) return;
         // The horizon and the haze clouds fade into: grey under overcast, dark under a storm, pale in mist (G2.3.1.2).
-        float o = SkyTint.overcast(darkness, storm);
+        float[] look = SkyOverlay.toward(e.getCamera(), SkyTint.overcast(darkness, storm), storm);
+        float o = look[0];
         float[] c = {e.getRed(), e.getGreen(), e.getBlue()};
-        float[] g = grey((float) e.getPartialTick());
+        float[] g = SkyTint.grey(VolumetricClouds.light(Minecraft.getInstance().level, (float) e.getPartialTick()).sky(), look[1]);
         SkyTint.mix(c, g, o * 0.9f);
         if (fog > 0.02f) SkyTint.mix(c, new float[] {g[0] * 1.15f + 0.04f, g[1] * 1.15f + 0.04f, g[2] * 1.1f + 0.05f}, 0.75f * fog);
         e.setRed(c[0]); e.setGreen(c[1]); e.setBlue(c[2]);

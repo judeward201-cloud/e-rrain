@@ -63,6 +63,12 @@ public final class Catchment {
         flooding = flooding ? times >= END : times > START;
     }
 
+    /** Test tool: so many mm of water at once, all over the catchment. */
+    void pour(double mm, FloodRate rate) {
+        fromRain += mm;
+        if (times(rate) > START) flooding = true;
+    }
+
     /** The river's flow now, as a multiple of its normal flow. */
     public double times(FloodRate rate) {
         return (fromRain + fromSnow) / gauge.hours() / normal(rate);

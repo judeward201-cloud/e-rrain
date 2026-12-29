@@ -12,12 +12,12 @@ SCRIPT = Path(__file__).with_name("viewer_mods.py")
 DATA = ["data/x/recipe/a.json"]
 
 
-def jar(ids=(), deps=(), files=(), nested=(), side="BOTH"):
+def jar(ids=(), deps=(), files=(), nested=(), side="BOTH", head=""):
     """deps: (mod id, type or None, side)."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         if ids:
-            toml = "".join(f'[[mods]]\nmodId="{i}"\n' for i in ids)
+            toml = head + "".join(f'[[mods]]\nmodId="{i}"\n' for i in ids)
             for d, kind, s in [("minecraft", "required", side), *deps]:
                 toml += f'[[dependencies.{ids[0]}]]\nmodId="{d}"\nside="{s}"\n' + (f'type="{kind}"\n' if kind else "")
             z.writestr("META-INF/neoforge.mods.toml", toml)
@@ -29,11 +29,11 @@ def jar(ids=(), deps=(), files=(), nested=(), side="BOTH"):
 
 
 class ViewerMods(unittest.TestCase):
-    def left_out(self, jars, *keep):
+    def left_out(self, jars, *keep, server=False):
         with tempfile.TemporaryDirectory() as d:
             for name, content in jars.items():
                 (Path(d) / f"{name}.jar").write_bytes(content)
-            r = subprocess.run([sys.executable, str(SCRIPT), d, "--keep", *keep], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, str(SCRIPT), d, *(["--server"] if server else []), "--keep", *keep], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         res = json.loads(r.stdout)
         self.assertFalse(set(res["keep"]) & res["out"].keys())
@@ -84,6 +84,19 @@ class ViewerMods(unittest.TestCase):
             "c2me-1": jar(["c2me"], files=DATA),
             "earth_terrain-1": jar(["earth_terrain"], files=DATA),
         }, "c2me-*.jar"), set())
+
+    def test_server_leaves_out_client_only(self):
+        self.assertEqual(self.left_out({
+            "content": jar(["content"], [("sodium", "required", "CLIENT"), ("map", "optional", "CLIENT")], DATA),
+            "sodium": jar(["sodium"], side="CLIENT"),
+            "old": jar(["old"], head="clientSideOnly=true\n"),
+            "oldboth": jar(["oldboth"], head="clientSideOnly=false\n"),
+            "addon": jar(["addon"], [("sodium", "required", "BOTH")]),
+            "addon2": jar(["addon2"], [("addon", None, "BOTH")]),
+            "compat": jar(["compat"], [("sodium", "optional", "BOTH")]),
+            "map": jar(["map"]),
+            "bundle": jar(["bundle"], nested=[jar(["renderer"], side="CLIENT")]),
+        }, server=True), {"sodium", "old", "addon", "addon2"})
 
 
 if __name__ == "__main__":

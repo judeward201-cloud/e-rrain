@@ -12,9 +12,11 @@
     "DaylightDetectorBlockMixin",
     "FallingBlockEntityMixin",
     "FireBlockMixin",
+    "IrisBlockIdsMixin",
     "JigsawStructureMixin",
     "LevelChunkMixin",
     "LevelMixin",
+    "LightningMixin",
     "MobMixin",
     "MonsterMixin",
     "MonumentBuildingMixin",
@@ -27,6 +29,9 @@
     "StructureMixin",
     "WeatherCheckMixin",
     "WorldGenRegionMixin"
+  ],
+  "client": [
+    "BiomeColorsMixin"
   ],
   "injectors": { "defaultRequire": 1 }
 }

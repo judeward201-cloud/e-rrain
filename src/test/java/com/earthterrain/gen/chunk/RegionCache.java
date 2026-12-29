@@ -35,6 +35,25 @@ final class RegionCache {
         return "v" + RegionStore.GENERATOR_VERSION + "-" + code() + "-" + hash(settings().toString().getBytes());
     }
 
+    /** Hash of all code that makes the columns: regions, chunk filling and caves, and the tests' own scanner classes given. */
+    static String columnCode(Class<?>... scanners) {
+        List<Path> dirs = new ArrayList<>(List.of(classes("core"), classes("region"), classes("chunk"), classes("underground")));
+        String all = codeHash(dirs.toArray(Path[]::new));
+        for (Class<?> c : scanners) {
+            try (var s = c.getResourceAsStream(c.getName().substring(c.getPackageName().length() + 1) + ".class")) {
+                all += hash(s.readAllBytes());
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return hash(all.getBytes());
+    }
+
+    /** Hash of {@link #switches}. */
+    static String switchHash() {
+        return hash(switches().getBytes());
+    }
+
     /** Folder for this run under {@code dir}, marked as used; clears out folders of old code. */
     static Path folder(Path dir) {
         Path d = dir.resolve(tag());

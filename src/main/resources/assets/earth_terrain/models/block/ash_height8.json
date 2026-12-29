@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/snow_height8",
+  "textures": {
+    "particle": "earth_terrain:block/ash",
+    "texture": "earth_terrain:block/ash"
+  }
+}

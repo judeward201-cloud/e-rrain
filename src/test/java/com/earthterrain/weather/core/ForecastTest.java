@@ -157,15 +157,15 @@ class ForecastTest {
 
     @Test
     void theTextFitsTheScreen() {
-        Forecast f = new Forecast(0, List.of(new Forecast.Day(-12.4, 3, 2.2, 14, 0.8, 1, AtmosphereGrid.FREEZING_RAIN, 0.3, 0.95),
-                new Forecast.Day(5, 9, 0.2, 4, 0.1, 0, AtmosphereGrid.NONE, 0, 0.5), new Forecast.Day(5, 9, 1, 4, 0.5, 0.2, AtmosphereGrid.SNOW, 0, 0.2)));
+        Forecast f = new Forecast(0, List.of(new Forecast.Day(-12.4, 3, 2.2, 14, 0.8, 1, AtmosphereGrid.FREEZING_RAIN, 0.3, 0, 0.95),
+                new Forecast.Day(5, 9, 0.2, 4, 0.1, 0, AtmosphereGrid.NONE, 0, 0, 0.5), new Forecast.Day(5, 9, 1, 4, 0.5, 0.2, AtmosphereGrid.SNOW, 0, 0.4, 0.2)));
         List<String> l = f.lines();
         assertEquals(3 * Forecast.LINES, l.size());
         assertEquals("Next 24 h: quite sure (95%)", l.get(0));
         assertEquals("Freezing rain likely (100%), thunder 30%", l.get(2));
         assertEquals("24-48 h: fairly sure (50%)", l.get(3));
         assertEquals("Dry and clear", l.get(5));
-        assertEquals("Small chance of snow (20%)", l.get(8));
+        assertEquals("Small chance of snow (20%), blizzard 40%", l.get(8));
         for (String s : l) assertTrue(s.length() < 60, s);
     }
 

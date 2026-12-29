@@ -113,6 +113,71 @@ class FloodSaveTest {
         assertTrue(most < 0.1 * peak, "no jump: " + most + " of " + peak + " in 10 s");
     }
 
+    /** G3.1.1.2: a source the flood watch leads. */
+    @Test
+    void aLedSourceFollowsWithoutJumpsAndLapses() throws IOException {
+        Flood f = new Flood(LAND);
+        int[] at = {100, 101}, z = {30, 30};
+        FloodSource s = FloodSource.led(77, at, z);
+        f.add(s);
+        run(f, 10);
+        assertEquals(0, f.sim.added());
+        assertFalse(f.over(), "it waits to be set");
+        assertSame(s, f.led(77));
+        assertNull(f.led(78));
+        s.set(600);
+        double last = 0;
+        for (int i = 0; i < 240; i++) {
+            run(f, 1);
+            assertTrue(f.inflow() - last < 2.6 && f.inflow() > last);
+            last = f.inflow();
+        }
+        assertEquals(600, last, 1e-6);
+        s.set(200);
+        run(f, 120);
+        assertEquals(400, f.inflow(), 1e-6);
+        Flood g = Flood.read(f.write(), LAND);
+        run(f, 200);
+        run(g, 200);
+        assertArrayEquals(f.write(), g.write(), "saved on its way");
+        assertEquals(200, g.inflow(), 1e-6);
+        run(g, (int) (4 * (FloodSource.LAPSES - 80 + FloodSource.RISE) + 8));
+        assertEquals(0, g.sources(), "nobody leads it any more");
+        f.led(77).end();
+        run(f, 100);
+        assertTrue(f.inflow() > 0);
+        run(f, 145);
+        assertEquals(0, f.sources());
+    }
+
+    @Test
+    void readsFilesFromBeforeTheWatch() throws IOException {
+        Flood a = new Flood(LAND);
+        a.add(source(900));
+        run(a, 60);
+        byte[] now;
+        try (var in = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(a.write()))) {
+            now = in.readAllBytes();
+        }
+        // Version 2: no mark for led sources after the one there is, no watch at the end.
+        int mark = 16 + 8 + 8 + 4 + 25 * 8;
+        var old = new java.io.ByteArrayOutputStream();
+        try (var out = new java.util.zip.GZIPOutputStream(old)) {
+            out.write(now, 0, 7);
+            out.write(2);
+            out.write(now, 8, mark - 8);
+            out.write(now, mark + 1, now.length - mark - 1 - 4);
+        }
+        assertArrayEquals(a.write(), Flood.read(old.toByteArray(), LAND).write());
+    }
+
+    @Test
+    void theWatchIsKeptInTheSameFile() throws IOException {
+        Flood a = new Flood(LAND);
+        a.watch = new byte[] {4, 5, 6};
+        assertArrayEquals(a.watch, Flood.read(a.write(), LAND).watch);
+    }
+
     @Test
     void noticesADamagedFile() throws IOException {
         Flood a = new Flood(LAND);

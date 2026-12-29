@@ -365,6 +365,16 @@ tasks.register('runWeatherTool', JavaExec) {
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 }
 
+// Pictures of the weather through our real shaders, without the game: gradlew runWeatherView --args="--views storm --tag before"
+tasks.register('runWeatherView', JavaExec) {
+    group = 'earth_terrain'
+    description = 'Draws the clouds and weather over a made-up land in a hidden window, as PNG, and measures the GPU time.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.earthterrain.weather.client.WeatherView'
+    workingDir = project.projectDir
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
 // Headless biome audit (G1.4): gradlew runBiomeAudit --args="42 12345"
 tasks.register('runBiomeAudit', JavaExec) {
     group = 'earth_terrain'

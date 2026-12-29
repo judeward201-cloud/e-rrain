@@ -7,7 +7,7 @@ import java.lang.invoke.MethodType;
 import net.neoforged.fml.ModList;
 
 /** Asks Iris whether a shader pack is on. {@link PackClouds} then has the pack light our clouds. */
-final class ShaderPacks {
+public final class ShaderPacks {
     private static MethodHandle inUse;
 
     static {
@@ -25,7 +25,7 @@ final class ShaderPacks {
 
     private ShaderPacks() {}
 
-    static boolean inUse() {
+    public static boolean inUse() {
         if (inUse == null) return false;
         try {
             return (boolean) inUse.invokeExact();
